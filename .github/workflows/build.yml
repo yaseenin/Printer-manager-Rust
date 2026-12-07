@@ -1,4 +1,5 @@
 name: Build verification
+# Re-run compilation against the current main branch.
 
 on:
   push:
