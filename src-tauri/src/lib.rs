@@ -3,6 +3,7 @@ mod database;
 mod monitoring;
 mod ping;
 mod snmp;
+mod snmp_monitoring;
 mod store;
 
 use serde::Serialize;
@@ -186,6 +187,7 @@ async fn snmp_get_value(ip: String, oid: String) -> Option<String> {
 pub fn run() {
     tauri::Builder::default()
         .manage(monitoring::MonitoringState::default())
+        .manage(snmp_monitoring::SnmpMonitoringState::default())
         .setup(|app| {
             let log_dir = app.path().app_log_dir()?;
             std::fs::create_dir_all(&log_dir)?;
@@ -219,6 +221,10 @@ pub fn run() {
                 database_paths.consumables_exists()
             );
             app.manage(database_paths.clone());
+
+            let snmp_state = app.state::<snmp_monitoring::SnmpMonitoringState>();
+            tauri::async_runtime::block_on(snmp_monitoring::start(database_paths.clone(), snmp_state.inner()))
+                .map_err(std::io::Error::other)?;
 
             let api_server = tauri::async_runtime::block_on(api::start(database_paths))
                 .map_err(std::io::Error::other)?;
@@ -284,7 +290,8 @@ pub fn run() {
             snmp_get_value,
             monitoring::start_monitoring,
             monitoring::stop_monitoring,
-            monitoring::get_monitoring_status
+            monitoring::get_monitoring_status,
+            snmp_monitoring::get_snmp_monitoring_status
         ])
         .build(tauri::generate_context!())
         .expect("failed to build Printer Manager")
@@ -295,6 +302,10 @@ pub fn run() {
                     monitoring::stop_monitoring_state(&state)
                 ) {
                     tracing::error!("Monitoring shutdown failed: {error}");
+                }
+                let snmp_state = app_handle.state::<snmp_monitoring::SnmpMonitoringState>();
+                if let Err(error) = tauri::async_runtime::block_on(snmp_monitoring::stop(snmp_state.inner())) {
+                    tracing::error!("SNMP monitoring shutdown failed: {error}");
                 }
                 let api_server = app_handle.state::<api::ApiServerHandle>();
                 if let Err(error) = tauri::async_runtime::block_on(api::stop(&api_server)) {
