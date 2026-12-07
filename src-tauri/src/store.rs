@@ -298,3 +298,41 @@ pub fn database_status(paths: &DatabasePaths) -> Value {
         "consumables_path": paths.consumables.display().to_string()
     })
 }
+
+
+/// Save a printer's detected serial number only when the legacy schema has that column.
+/// The machine ID and IP are checked together so an SNMP result cannot be written
+/// to a different printer record. No schema changes are performed.
+pub fn save_detected_serial(
+    paths: &DatabasePaths,
+    machine_id: i64,
+    expected_ip: &str,
+    serial: &str,
+) -> Result<bool, String> {
+    let conn = open_existing_database(&paths.primary)?;
+    let stored_ip: Option<String> = conn.query_row(
+        "SELECT ip FROM machines WHERE id=?1",
+        [machine_id],
+        |row| row.get(0),
+    ).optional().map_err(|error| error.to_string())?;
+
+    let Some(stored_ip) = stored_ip else {
+        return Err(format!("Machine ID {machine_id} was not found"));
+    };
+    if stored_ip != expected_ip {
+        return Err(format!(
+            "IP address mismatch for machine {machine_id}; serial was not saved"
+        ));
+    }
+
+    if !has_column(&conn, "machines", "serial")? {
+        return Ok(false);
+    }
+
+    conn.execute(
+        "UPDATE machines SET serial=?1 WHERE id=?2",
+        rusqlite::params![serial, machine_id],
+    ).map_err(|error| format!("Could not save printer serial number: {error}"))?;
+
+    Ok(true)
+}
