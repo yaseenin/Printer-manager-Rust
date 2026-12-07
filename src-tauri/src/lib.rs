@@ -1,4 +1,5 @@
 mod database;
+mod ping;
 mod snmp;
 
 use serde::Serialize;
@@ -31,6 +32,15 @@ fn inspect_sqlite_database(path: String) -> Result<database::DatabaseInspection,
     database::inspect_database(&path)
 }
 
+
+
+/// Check printer reachability using TCP/9100 followed by the system ping fallback.
+#[tauri::command]
+async fn ping_printer(ip: String) -> Result<ping::PingResult, String> {
+    tauri::async_runtime::spawn_blocking(move || ping::check_printer(&ip))
+        .await
+        .map_err(|error| format!("Ping worker failed: {error}"))?
+}
 
 /// Read printer counters, serial, toner, trays and status through SNMPv1.
 #[tauri::command]
@@ -65,6 +75,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_engine_status,
             inspect_sqlite_database,
+            ping_printer,
             snmp_probe_printer,
             snmp_get_value
         ])
