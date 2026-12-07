@@ -16,12 +16,13 @@ struct EngineStatus {
 }
 
 #[tauri::command]
-fn get_engine_status() -> EngineStatus {
+async fn get_engine_status(state: tauri::State<'_, monitoring::MonitoringState>) -> EngineStatus {
+    let monitoring_started = state.snapshot.read().await.running;
     EngineStatus {
         application: "Printer Manager",
         version: env!("CARGO_PKG_VERSION"),
         engine: "Rust",
-        monitoring_started: false,
+        monitoring_started,
         database_connected: false,
     }
 }
