@@ -3,6 +3,7 @@ mod database;
 mod monitoring;
 mod ping;
 mod snmp;
+mod store;
 
 use serde::Serialize;
 use tauri::menu::{Menu, MenuItem};
@@ -59,14 +60,17 @@ struct EngineStatus {
 }
 
 #[tauri::command]
-async fn get_engine_status(state: tauri::State<'_, monitoring::MonitoringState>) -> EngineStatus {
+async fn get_engine_status(
+    state: tauri::State<'_, monitoring::MonitoringState>,
+    databases: tauri::State<'_, store::DatabasePaths>,
+) -> EngineStatus {
     let monitoring_started = state.snapshot.read().await.running;
     EngineStatus {
         application: "Printer Manager",
         version: env!("CARGO_PKG_VERSION"),
         engine: "Rust",
         monitoring_started,
-        database_connected: false,
+        database_connected: databases.primary_exists(),
     }
 }
 
@@ -165,7 +169,20 @@ pub fn run() {
                 .try_init();
             app.manage(LoggingGuard(guard));
 
-            let api_server = tauri::async_runtime::block_on(api::start())
+            let database_paths = store::DatabasePaths::resolve(app.path().app_data_dir()?);
+            tracing::info!(
+                "Primary database: {} (exists: {})",
+                database_paths.primary.display(),
+                database_paths.primary_exists()
+            );
+            tracing::info!(
+                "Consumables database: {} (exists: {})",
+                database_paths.consumables.display(),
+                database_paths.consumables_exists()
+            );
+            app.manage(database_paths.clone());
+
+            let api_server = tauri::async_runtime::block_on(api::start(database_paths))
                 .map_err(std::io::Error::other)?;
             app.manage(api_server);
 
