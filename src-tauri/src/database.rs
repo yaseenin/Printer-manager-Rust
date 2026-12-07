@@ -129,5 +129,5 @@ pub fn inspect_database(path: &str) -> Result<DatabaseInspection, String> {
 }
 
 fn quote_sqlite_string(value: &str) -> String {
-    format!("'{}'", value.replace(''', "''"))
+    format!("'{}'", value.replace('\'', "''"))
 }
