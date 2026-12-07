@@ -186,9 +186,8 @@ pub async fn start_monitoring(
     Ok(state.snapshot.read().await.clone())
 }
 
-#[tauri::command]
-pub async fn stop_monitoring(
-    state: State<'_, MonitoringState>,
+pub async fn stop_monitoring_state(
+    state: &MonitoringState,
 ) -> Result<MonitoringSnapshot, String> {
     let (stop, task) = {
         let mut control = state.control.lock().await;
@@ -208,6 +207,13 @@ pub async fn stop_monitoring(
     let mut snapshot = state.snapshot.write().await;
     snapshot.running = false;
     Ok(snapshot.clone())
+}
+
+#[tauri::command]
+pub async fn stop_monitoring(
+    state: State<'_, MonitoringState>,
+) -> Result<MonitoringSnapshot, String> {
+    stop_monitoring_state(&state).await
 }
 
 #[tauri::command]
