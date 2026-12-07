@@ -6,7 +6,7 @@ use std::time::Duration;
 const PRINTER_PORT: u16 = 9100;
 const CONNECT_TIMEOUT: Duration = Duration::from_millis(1_000);
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct PingResult {
     pub ip: String,
     pub online: bool,
