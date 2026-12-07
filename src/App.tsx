@@ -68,9 +68,20 @@ export default function App() {
    invoke<DbStatus>("get_database_paths"),invoke<Engine>("get_engine_status"),
    invoke<{running:boolean;interval_seconds:number;printer_count:number;last_cycle_at?:string;last_error?:string;printers:SnmpItem[]}>("get_snmp_monitoring_status")
   ]);
-  const setters=[setDashboard,setPrinters,setDaily,setHeatmap,setLive,setPeak,setReports,setConsumables,setLogs,setDb,setEngine,setSnmpState] as const;
+  const [d,p,da,h,lv,pk,rp,cs,lg,ds,en,sm]=tasks;
   const failures:string[]=[];
-  tasks.forEach((result,index)=>{if(result.status==="fulfilled") (setters[index] as (v:unknown)=>void)(result.value); else failures.push(String(result.reason));});
+  if(d.status==="fulfilled") setDashboard(d.value); else failures.push(String(d.reason));
+  if(p.status==="fulfilled") setPrinters(p.value); else failures.push(String(p.reason));
+  if(da.status==="fulfilled") setDaily(da.value); else failures.push(String(da.reason));
+  if(h.status==="fulfilled") setHeatmap(h.value); else failures.push(String(h.reason));
+  if(lv.status==="fulfilled") setLive(lv.value); else failures.push(String(lv.reason));
+  if(pk.status==="fulfilled") setPeak(pk.value); else failures.push(String(pk.reason));
+  if(rp.status==="fulfilled") setReports(rp.value); else failures.push(String(rp.reason));
+  if(cs.status==="fulfilled") setConsumables(cs.value); else failures.push(String(cs.reason));
+  if(lg.status==="fulfilled") setLogs(lg.value); else failures.push(String(lg.reason));
+  if(ds.status==="fulfilled") setDb(ds.value); else failures.push(String(ds.reason));
+  if(en.status==="fulfilled") setEngine(en.value); else failures.push(String(en.reason));
+  if(sm.status==="fulfilled") setSnmpState(sm.value); else failures.push(String(sm.reason));
   if(failures.length) setError(failures.join(" · "));
   setBusy(false);
  },[range]);
@@ -78,7 +89,7 @@ export default function App() {
  useEffect(()=>{const timer=window.setInterval(()=>void refresh(),Math.max(10,refreshSeconds)*1000);return()=>window.clearInterval(timer);},[refresh,refreshSeconds]);
  useEffect(()=>{document.documentElement.dataset.theme=theme;localStorage.setItem("pm.theme",theme);},[theme]);
  useEffect(()=>{localStorage.setItem("pm.refreshSeconds",String(refreshSeconds));},[refreshSeconds]);
- const snmpById=useMemo(()=>new Map((snmpState?.printers??[]).map(p=>[p.machine_id,p.info])),[snmpState]);
+ const snmpById=useMemo(()=>new Map((snmpState?.printers??[]).map(p=>[p.machine_id,p.info] as const)),[snmpState]);
  const fleet=useMemo(()=>printers.map(p=>({...p,snmp:snmpById.get(p.id)})),[printers,snmpById]);
  const filteredReports=useMemo(()=>reports.filter(r=>(reportMachine==="all"||String(r.machine_id)===reportMachine)&&(!reportFrom||r.date>=reportFrom)&&(!reportTo||r.date<=reportTo)),[reports,reportMachine,reportFrom,reportTo]);
  const machineName=(id:number)=>printers.find(p=>p.id===id)?.name||"Machine "+id;
