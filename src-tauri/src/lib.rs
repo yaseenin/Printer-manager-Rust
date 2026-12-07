@@ -12,6 +12,42 @@ use tracing_subscriber::EnvFilter;
 
 struct LoggingGuard(WorkerGuard);
 
+fn fallback_tray_icon() -> tauri::image::Image<'static> {
+    let mut rgba = vec![0_u8; 32 * 32 * 4];
+    for y in 2..30 {
+        for x in 2..30 {
+            let i = (y * 32 + x) * 4;
+            rgba[i..i + 4].copy_from_slice(&[37, 99, 235, 255]);
+        }
+    }
+    // Simple white printer glyph, generated in RGBA so no external icon file is required.
+    for y in 9..23 {
+        for x in 7..25 {
+            let i = (y * 32 + x) * 4;
+            rgba[i..i + 4].copy_from_slice(&[255, 255, 255, 255]);
+        }
+    }
+    for y in 5..12 {
+        for x in 10..22 {
+            let i = (y * 32 + x) * 4;
+            rgba[i..i + 4].copy_from_slice(&[255, 255, 255, 255]);
+        }
+    }
+    for y in 17..26 {
+        for x in 10..22 {
+            let i = (y * 32 + x) * 4;
+            rgba[i..i + 4].copy_from_slice(&[255, 255, 255, 255]);
+        }
+    }
+    for y in 19..21 {
+        for x in 12..20 {
+            let i = (y * 32 + x) * 4;
+            rgba[i..i + 4].copy_from_slice(&[37, 99, 235, 255]);
+        }
+    }
+    tauri::image::Image::new_owned(rgba, 32, 32)
+}
+
 #[derive(Debug, Serialize)]
 struct EngineStatus {
     application: &'static str,
@@ -132,7 +168,11 @@ pub fn run() {
             let quit_item = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&show_item, &quit_item])?;
 
+            let tray_image = app.default_window_icon()
+                .cloned()
+                .unwrap_or_else(fallback_tray_icon);
             let tray_builder = TrayIconBuilder::new()
+                .icon(tray_image)
                 .menu(&menu)
                 .show_menu_on_left_click(true)
                 .on_menu_event(|app, event| match event.id().as_ref() {
@@ -161,11 +201,6 @@ pub fn run() {
                     }
                 });
 
-            let tray_builder = if let Some(icon) = app.default_window_icon() {
-                tray_builder.icon(icon.clone())
-            } else {
-                tray_builder
-            };
             let tray = tray_builder.build(app)?;
             app.manage(tray);
 
