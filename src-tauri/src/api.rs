@@ -2,7 +2,7 @@ use axum::{
     extract::{Query, State},
     http::StatusCode,
     response::{IntoResponse, Json},
-    routing::get,
+    routing::{get, post},
     Router,
 };
 use serde::Deserialize;
@@ -17,6 +17,37 @@ use tokio::{
 use crate::store::{self, DatabasePaths};
 
 const API_ADDRESS: &str = "0.0.0.0:5000";
+
+#[derive(Deserialize)]
+struct ConsumableNoteRequest { machine_id: i64, code: String, note: String }
+#[derive(Deserialize)]
+struct ConsumableResetRequest { machine_id: i64, code: String, new_counter: i64, note: String }
+
+async fn consumables_list(State(paths): State<Arc<DatabasePaths>>) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let result = tokio::task::spawn_blocking(move || crate::consumables::list(&paths.consumables)).await
+        .map_err(|error| db_error(format!("Consumables worker failed: {error}")))?;
+    result.map(Json).map_err(db_error)
+}
+async fn consumables_logs(State(paths): State<Arc<DatabasePaths>>) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let result = tokio::task::spawn_blocking(move || crate::consumables::logs(&paths.consumables)).await
+        .map_err(|error| db_error(format!("Consumables log worker failed: {error}")))?;
+    result.map(Json).map_err(db_error)
+}
+async fn consumables_seed(State(paths): State<Arc<DatabasePaths>>, Json(request): Json<crate::consumables::SeedRequest>) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let result = tokio::task::spawn_blocking(move || crate::consumables::seed(&paths.consumables, request.machine_id, request.current_counter)).await
+        .map_err(|error| db_error(format!("Consumables seed worker failed: {error}")))?;
+    result.map(|inserted| Json(json!({"inserted":inserted}))).map_err(db_error)
+}
+async fn consumables_note(State(paths): State<Arc<DatabasePaths>>, Json(request): Json<ConsumableNoteRequest>) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let result = tokio::task::spawn_blocking(move || crate::consumables::update_note(&paths.consumables, request.machine_id, &request.code, &request.note)).await
+        .map_err(|error| db_error(format!("Consumables note worker failed: {error}")))?;
+    result.map(|_| Json(json!({"ok":true}))).map_err(db_error)
+}
+async fn consumables_reset(State(paths): State<Arc<DatabasePaths>>, Json(request): Json<ConsumableResetRequest>) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let result = tokio::task::spawn_blocking(move || crate::consumables::reset(&paths.consumables, request.machine_id, &request.code, request.new_counter, &request.note)).await
+        .map_err(|error| db_error(format!("Consumables reset worker failed: {error}")))?;
+    result.map(|_| Json(json!({"ok":true}))).map_err(db_error)
+}
 
 #[derive(Deserialize)]
 struct DaysQuery {
@@ -110,6 +141,11 @@ pub async fn start(paths: DatabasePaths) -> Result<ApiServerHandle, String> {
         .route("/dashboard", get(dashboard))
         .route("/machines", get(machines))
         .route("/reports", get(reports))
+        .route("/consumables", get(consumables_list))
+        .route("/consumables/logs", get(consumables_logs))
+        .route("/consumables/seed", post(consumables_seed))
+        .route("/consumables/note", post(consumables_note))
+        .route("/consumables/reset", post(consumables_reset))
         .route("/analytics/daily", get(analytics_daily))
         .route("/analytics/heatmap", get(analytics_heatmap))
         .route("/analytics/live", get(analytics_live))
