@@ -4,7 +4,13 @@ mod ping;
 mod snmp;
 
 use serde::Serialize;
+use tauri::menu::{Menu, MenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::{Manager, WindowEvent};
+use tracing_appender::non_blocking::WorkerGuard;
 use tracing_subscriber::EnvFilter;
+
+struct LoggingGuard(WorkerGuard);
 
 #[derive(Debug, Serialize)]
 struct EngineStatus {
@@ -99,16 +105,80 @@ async fn snmp_get_value(ip: String, oid: String) -> Option<String> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let filter = EnvFilter::try_from_default_env()
-        .unwrap_or_else(|_| EnvFilter::new("info"));
-
-    let _ = tracing_subscriber::fmt()
-        .with_env_filter(filter)
-        .with_target(false)
-        .try_init();
-
     tauri::Builder::default()
         .manage(monitoring::MonitoringState::default())
+        .setup(|app| {
+            let log_dir = app.path().app_log_dir()?;
+            std::fs::create_dir_all(&log_dir)?;
+
+            // Keep five daily log files, matching the legacy retention count.
+            let file_appender = tracing_appender::rolling::Builder::new()
+                .rotation(tracing_appender::rolling::Rotation::DAILY)
+                .filename_prefix("printshop_manager")
+                .filename_suffix("log")
+                .max_log_files(5)
+                .build(&log_dir)?;
+            let (writer, guard) = tracing_appender::non_blocking(file_appender);
+            let filter = EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| EnvFilter::new("info"));
+            let _ = tracing_subscriber::fmt()
+                .with_env_filter(filter)
+                .with_target(false)
+                .with_writer(writer)
+                .try_init();
+            app.manage(LoggingGuard(guard));
+
+            let show_item = MenuItem::with_id(app, "show", "Open Printer Manager", true, None::<&str>)?;
+            let quit_item = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
+            let menu = Menu::with_items(app, &[&show_item, &quit_item])?;
+
+            let tray_builder = TrayIconBuilder::new()
+                .menu(&menu)
+                .show_menu_on_left_click(true)
+                .on_menu_event(|app, event| match event.id().as_ref() {
+                    "show" => {
+                        if let Some(window) = app.get_webview_window("main") {
+                            let _ = window.show();
+                            let _ = window.unminimize();
+                            let _ = window.set_focus();
+                        }
+                    }
+                    "quit" => app.exit(0),
+                    _ => {}
+                })
+                .on_tray_icon_event(|tray, event| {
+                    if let TrayIconEvent::Click {
+                        button: MouseButton::Left,
+                        button_state: MouseButtonState::Up,
+                        ..
+                    } = event {
+                        let app = tray.app_handle();
+                        if let Some(window) = app.get_webview_window("main") {
+                            let _ = window.show();
+                            let _ = window.unminimize();
+                            let _ = window.set_focus();
+                        }
+                    }
+                });
+
+            let tray_builder = if let Some(icon) = app.default_window_icon() {
+                tray_builder.icon(icon.clone())
+            } else {
+                tray_builder
+            };
+            let tray = tray_builder.build(app)?;
+            app.manage(tray);
+
+            tracing::info!("Printer Manager started; logs: {}", log_dir.display());
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
+                let _ = window.hide();
+                tracing::info!("Main window hidden to system tray");
+            }
+        })
         .invoke_handler(tauri::generate_handler![
             get_engine_status,
             inspect_sqlite_database,
@@ -120,6 +190,17 @@ pub fn run() {
             monitoring::stop_monitoring,
             monitoring::get_monitoring_status
         ])
-        .run(tauri::generate_context!())
-        .expect("failed to run Printer Manager");
+        .build(tauri::generate_context!())
+        .expect("failed to build Printer Manager")
+        .run(|app_handle, event| {
+            if matches!(event, tauri::RunEvent::Exit) {
+                let state = app_handle.state::<monitoring::MonitoringState>();
+                if let Err(error) = tauri::async_runtime::block_on(
+                    monitoring::stop_monitoring_state(&state)
+                ) {
+                    tracing::error!("Monitoring shutdown failed: {error}");
+                }
+                tracing::info!("Printer Manager shutdown complete");
+            }
+        });
 }
