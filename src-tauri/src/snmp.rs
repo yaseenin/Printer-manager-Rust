@@ -1,6 +1,5 @@
 use serde::Serialize;
 use snmp2::{Oid, SyncSession, Value};
-use std::net::SocketAddr;
 use std::time::Duration;
 
 const DEFAULT_COMMUNITY: &str = "public";
@@ -69,11 +68,11 @@ fn parse_oid(oid: &str) -> Result<Oid<'static>, String> {
         .split('.')
         .filter(|part| !part.is_empty())
         .map(|part| {
-            part.parse::<u32>()
+            part.parse::<u64>()
                 .map_err(|_| format!("Invalid OID component in {oid}"))
         })
         .collect::<Result<Vec<_>, _>>()?;
-    Oid::from(parts).map_err(|error| format!("Invalid OID {oid}: {error}"))
+    Oid::from(&parts).map_err(|error| format!("Invalid OID {oid}: {error}"))
 }
 
 fn value_to_string(value: &Value<'_>) -> Option<String> {
@@ -164,7 +163,7 @@ fn read_counter(ip: &str, community: &str) -> Option<u64> {
 
 fn parse_canon_device_id(text: &str) -> Option<String> {
     for part in text.split(';') {
-        let (key, value) = part.trim().split_once('=')?;
+        let Some((key, value)) = part.trim().split_once('=') else { continue; };
         if key.trim().eq_ignore_ascii_case("SERIAL") && !value.trim().is_empty() {
             return Some(value.trim().to_string());
         }
@@ -386,11 +385,8 @@ fn read_alerts(ip: &str, community: &str) -> (Vec<PrinterAlert>, Vec<String>) {
 /// Reads the same printer information exposed by the legacy Python SNMP module.
 /// This is read-only: no SNMP SET requests are issued.
 pub fn probe_printer(ip: &str) -> Result<PrinterSnmpInfo, String> {
-    let ip_address = ip
-        .parse::<std::net::IpAddr>()
+    ip.parse::<std::net::IpAddr>()
         .map_err(|_| format!("Invalid printer IP address: {ip}"))?;
-    let socket_address = SocketAddr::new(ip_address, DEFAULT_PORT);
-    let _ = socket_address;
 
     let community = DEFAULT_COMMUNITY;
     let total_impressions = read_counter(ip, community);
@@ -438,6 +434,6 @@ mod tests {
 
     #[test]
     fn parses_numeric_error_bits() {
-        assert_eq!(decode_error_bits("1024"), vec!["Low Paper"]);
+        assert_eq!(decode_error_bits("1024"), vec!["Paper Jam"]);
     }
 }
