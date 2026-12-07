@@ -134,6 +134,44 @@ async fn snmp_probe_printer(ip: String) -> Result<snmp::PrinterSnmpInfo, String>
 }
 
 /// Read one SNMP OID for diagnostics. Uses the legacy defaults (public, UDP/161, SNMPv1).
+
+#[derive(Debug, Serialize)]
+struct SnmpStoredResult {
+    info: snmp::PrinterSnmpInfo,
+    serial_saved: bool,
+    serial_message: Option<String>,
+}
+
+/// Probe one configured machine and persist its serial only if the existing
+/// machines table already contains a serial column.
+#[tauri::command]
+async fn snmp_probe_and_store_printer(
+    machine_id: i64,
+    ip: String,
+    databases: tauri::State<'_, store::DatabasePaths>,
+) -> Result<SnmpStoredResult, String> {
+    let paths = databases.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let info = snmp::probe_printer(&ip)?;
+        let mut serial_saved = false;
+        let mut serial_message = None;
+
+        if let Some(serial) = info.serial_number.as_deref() {
+            match store::save_detected_serial(&paths, machine_id, &ip, serial) {
+                Ok(true) => serial_saved = true,
+                Ok(false) => serial_message = Some(
+                    "The existing machines table has no serial column; database schema was left unchanged.".to_string()
+                ),
+                Err(error) => serial_message = Some(error),
+            }
+        }
+
+        Ok(SnmpStoredResult { info, serial_saved, serial_message })
+    })
+    .await
+    .map_err(|error| format!("SNMP/database worker failed: {error}"))?
+}
+
 #[tauri::command]
 async fn snmp_get_value(ip: String, oid: String) -> Option<String> {
     tauri::async_runtime::spawn_blocking(move || {
@@ -242,6 +280,7 @@ pub fn run() {
             ping_printer,
             ping_printers,
             snmp_probe_printer,
+            snmp_probe_and_store_printer,
             snmp_get_value,
             monitoring::start_monitoring,
             monitoring::stop_monitoring,
