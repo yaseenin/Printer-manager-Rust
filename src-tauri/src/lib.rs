@@ -1,5 +1,6 @@
 mod api;
 mod database;
+mod consumables;
 mod monitoring;
 mod ping;
 mod snmp;
