@@ -28,6 +28,7 @@
     "active": true,
     "targets": "all",
     "category": "Utility",
-    "shortDescription": "Local printer fleet management"
+    "shortDescription": "Local printer fleet management",
+    "icon": []
   }
 }
