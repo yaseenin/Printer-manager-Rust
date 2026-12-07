@@ -34,14 +34,21 @@ fn inspect_sqlite_database(path: String) -> Result<database::DatabaseInspection,
 
 /// Read printer counters, serial, toner, trays and status through SNMPv1.
 #[tauri::command]
-fn snmp_probe_printer(ip: String) -> Result<snmp::PrinterSnmpInfo, String> {
-    snmp::probe_printer(&ip)
+async fn snmp_probe_printer(ip: String) -> Result<snmp::PrinterSnmpInfo, String> {
+    tauri::async_runtime::spawn_blocking(move || snmp::probe_printer(&ip))
+        .await
+        .map_err(|error| format!("SNMP worker failed: {error}"))?
 }
 
 /// Read one SNMP OID for diagnostics. Uses the legacy defaults (public, UDP/161, SNMPv1).
 #[tauri::command]
-fn snmp_get_value(ip: String, oid: String) -> Option<String> {
-    snmp::snmp_get_one(&ip, &oid, "public", 1_000, 1)
+async fn snmp_get_value(ip: String, oid: String) -> Option<String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        snmp::snmp_get_one(&ip, &oid, "public", 1_000, 1)
+    })
+    .await
+    .ok()
+    .flatten()
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
