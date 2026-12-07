@@ -51,11 +51,11 @@ impl DatabasePaths {
     pub fn consumables_exists(&self) -> bool { self.consumables.is_file() }
 }
 
-fn open_read_only(path: &Path) -> Result<Connection, String> {
+fn open_existing_database(path: &Path) -> Result<Connection, String> {
     if !path.is_file() {
         return Err(format!("Database file not found: {}", path.display()));
     }
-    Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+    Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX)
         .map_err(|error| format!("Could not open {}: {error}", path.display()))
 }
 
@@ -154,7 +154,7 @@ fn latest_counter(conn: &Connection, machine_id: i64) -> Result<Value, String> {
 }
 
 pub fn dashboard(paths: &DatabasePaths) -> Result<Value, String> {
-    let conn = open_read_only(&paths.primary)?;
+    let conn = open_existing_database(&paths.primary)?;
     let list = machines(&conn)?;
     let today = Local::now().date_naive().format("%Y-%m-%d").to_string();
     let mut online = 0_i64;
