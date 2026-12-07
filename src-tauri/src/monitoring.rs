@@ -45,7 +45,7 @@ struct Control {
 
 pub struct MonitoringState {
     control: Mutex<Control>,
-    snapshot: Arc<RwLock<MonitoringSnapshot>>,
+    pub(crate) snapshot: Arc<RwLock<MonitoringSnapshot>>,
 }
 
 impl Default for MonitoringState {
