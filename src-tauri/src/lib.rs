@@ -1,4 +1,5 @@
 mod database;
+mod snmp;
 
 use serde::Serialize;
 use tracing_subscriber::EnvFilter;
@@ -30,6 +31,19 @@ fn inspect_sqlite_database(path: String) -> Result<database::DatabaseInspection,
     database::inspect_database(&path)
 }
 
+
+/// Read printer counters, serial, toner, trays and status through SNMPv1.
+#[tauri::command]
+fn snmp_probe_printer(ip: String) -> Result<snmp::PrinterSnmpInfo, String> {
+    snmp::probe_printer(&ip)
+}
+
+/// Read one SNMP OID for diagnostics. Uses the legacy defaults (public, UDP/161, SNMPv1).
+#[tauri::command]
+fn snmp_get_value(ip: String, oid: String) -> Option<String> {
+    snmp::snmp_get_one(&ip, &oid, "public", 1_000, 1)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let filter = EnvFilter::try_from_default_env()
@@ -43,7 +57,9 @@ pub fn run() {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
             get_engine_status,
-            inspect_sqlite_database
+            inspect_sqlite_database,
+            snmp_probe_printer,
+            snmp_get_value
         ])
         .run(tauri::generate_context!())
         .expect("failed to run Printer Manager");
