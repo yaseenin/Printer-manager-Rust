@@ -1,0 +1,290 @@
+use chrono::{Duration, Local, NaiveDate, NaiveDateTime};
+use rusqlite::{Connection, OpenFlags, OptionalExtension};
+use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
+
+#[derive(Clone, Debug)]
+pub struct DatabasePaths {
+    pub primary: PathBuf,
+    pub consumables: PathBuf,
+}
+
+impl DatabasePaths {
+    pub fn resolve(app_data_dir: PathBuf) -> Self {
+        let current_dir = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        let executable_dir = std::env::current_exe()
+            .ok()
+            .and_then(|path| path.parent().map(Path::to_path_buf))
+            .unwrap_or_else(|| current_dir.clone());
+
+        let primary_candidates = [
+            current_dir.join("src-tauri/data/printshop.db"),
+            current_dir.join("data/printshop.db"),
+            current_dir.join("printshop.db"),
+            executable_dir.join("data/printshop.db"),
+            executable_dir.join("printshop.db"),
+            app_data_dir.join("printshop.db"),
+            current_dir.join("printshop_v14.db"),
+        ];
+        let consumables_candidates = [
+            current_dir.join("src-tauri/data/consumables.db"),
+            current_dir.join("data/consumables.db"),
+            current_dir.join("consumables.db"),
+            executable_dir.join("data/consumables.db"),
+            executable_dir.join("consumables.db"),
+            app_data_dir.join("consumables.db"),
+        ];
+
+        let primary = primary_candidates.iter().find(|path| path.is_file())
+            .cloned().unwrap_or_else(|| current_dir.join("src-tauri/data/printshop.db"));
+        let consumables = consumables_candidates.iter().find(|path| path.is_file())
+            .cloned().unwrap_or_else(|| current_dir.join("src-tauri/data/consumables.db"));
+
+        Self { primary, consumables }
+    }
+
+    pub fn primary_exists(&self) -> bool { self.primary.is_file() }
+    pub fn consumables_exists(&self) -> bool { self.consumables.is_file() }
+}
+
+fn open_read_only(path: &Path) -> Result<Connection, String> {
+    if !path.is_file() {
+        return Err(format!("Database file not found: {}", path.display()));
+    }
+    Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .map_err(|error| format!("Could not open {}: {error}", path.display()))
+}
+
+fn has_column(conn: &Connection, table: &str, column: &str) -> Result<bool, String> {
+    let mut stmt = conn.prepare(&format!("PRAGMA table_info(\"{}\")", table.replace('"', "\"\"")))
+        .map_err(|error| error.to_string())?;
+    let columns = stmt.query_map([], |row| row.get::<_, String>(1))
+        .map_err(|error| error.to_string())?;
+    for name in columns {
+        if name.map_err(|error| error.to_string())? == column { return Ok(true); }
+    }
+    Ok(false)
+}
+
+fn machines(conn: &Connection) -> Result<Vec<Value>, String> {
+    let serial = has_column(conn, "machines", "serial")?;
+    let last_online = has_column(conn, "machines", "last_online")?;
+    let mut sql = "SELECT id,name,ip,brand,model,is_color,active".to_string();
+    if serial { sql.push_str(",serial"); }
+    if last_online { sql.push_str(",last_online"); }
+    sql.push_str(" FROM machines ORDER BY id");
+
+    let mut stmt = conn.prepare(&sql).map_err(|error| error.to_string())?;
+    let rows = stmt.query_map([], |row| {
+        let mut item = json!({
+            "id": row.get::<_, i64>(0)?,
+            "name": row.get::<_, String>(1)?,
+            "ip": row.get::<_, String>(2)?,
+            "brand": row.get::<_, Option<String>>(3)?,
+            "model": row.get::<_, Option<String>>(4)?,
+            "is_color": row.get::<_, Option<i64>>(5)?.unwrap_or(1),
+            "active": row.get::<_, Option<i64>>(6)?.unwrap_or(1),
+        });
+        let mut index = 7;
+        if serial {
+            item["serial"] = row.get::<_, Option<String>>(index)?.map(Value::from).unwrap_or(Value::Null);
+            index += 1;
+        }
+        if last_online {
+            item["last_online"] = row.get::<_, Option<String>>(index)?.map(Value::from).unwrap_or(Value::Null);
+        }
+        Ok(item)
+    }).map_err(|error| error.to_string())?;
+    rows.collect::<Result<Vec<_>, _>>().map_err(|error| error.to_string())
+}
+
+fn daily_rows(conn: &Connection, machine_id: i64, days: i64) -> Result<Vec<(String, i64)>, String> {
+    let today = Local::now().date_naive();
+    let start = today - Duration::days(days.saturating_sub(1));
+    let before_start = start - Duration::days(1);
+
+    let mut stmt = conn.prepare(
+        "SELECT date(timestamp), MAX(total_impressions)
+         FROM machine_counters
+         WHERE machine_id=?1 AND date(timestamp)>=?2
+         GROUP BY date(timestamp) ORDER BY date(timestamp)"
+    ).map_err(|error| error.to_string())?;
+    let rows = stmt.query_map(rusqlite::params![machine_id, before_start.format("%Y-%m-%d").to_string()], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, Option<i64>>(1)?.unwrap_or(0)))
+    }).map_err(|error| error.to_string())?;
+    let mut maxima = std::collections::HashMap::new();
+    for row in rows { let (day, max) = row.map_err(|error| error.to_string())?; maxima.insert(day, max); }
+
+    let baseline: Option<i64> = conn.query_row(
+        "SELECT MAX(total_impressions) FROM machine_counters WHERE machine_id=?1 AND date(timestamp) < ?2",
+        rusqlite::params![machine_id, start.format("%Y-%m-%d").to_string()],
+        |row| row.get(0)
+    ).optional().map_err(|error| error.to_string())?.flatten();
+    let mut last_max = baseline.unwrap_or(0);
+    let mut output = Vec::new();
+    let mut day = start;
+    while day <= today {
+        let key = day.format("%Y-%m-%d").to_string();
+        if let Some(current_max) = maxima.get(&key) {
+            let clicks = if last_max > 0 { (current_max - last_max).max(0) } else { 0 };
+            output.push((key, clicks));
+            last_max = *current_max;
+        } else {
+            output.push((key, 0));
+        }
+        day += Duration::days(1);
+    }
+    Ok(output)
+}
+
+fn latest_counter(conn: &Connection, machine_id: i64) -> Result<Value, String> {
+    let row: Option<(String, Option<i64>)> = conn.query_row(
+        "SELECT timestamp,total_impressions FROM machine_counters WHERE machine_id=?1 ORDER BY id DESC LIMIT 1",
+        [machine_id],
+        |row| Ok((row.get(0)?, row.get(1)?))
+    ).optional().map_err(|error| error.to_string())?;
+    Ok(match row {
+        Some((timestamp, total)) => json!({"timestamp":timestamp,"total_impressions":total}),
+        None => Value::Null,
+    })
+}
+
+pub fn dashboard(paths: &DatabasePaths) -> Result<Value, String> {
+    let conn = open_read_only(&paths.primary)?;
+    let list = machines(&conn)?;
+    let today = Local::now().date_naive().format("%Y-%m-%d").to_string();
+    let mut online = 0_i64;
+    let mut offline = 0_i64;
+    let mut today_total = 0_i64;
+    for machine in &list {
+        let ip = machine["ip"].as_str().unwrap_or("");
+        match crate::ping::check_printer(ip) {
+            Ok(result) if result.online => online += 1,
+            _ => offline += 1,
+        }
+        let rows = daily_rows(&conn, machine["id"].as_i64().unwrap_or_default(), 30)?;
+        today_total += rows.iter().find(|(day, _)| day == &today).map(|(_, clicks)| *clicks).unwrap_or(0);
+    }
+    Ok(json!({
+        "total_machines": list.len(),
+        "online": online,
+        "offline": offline,
+        "today_prints": today_total,
+        "last_sync": Local::now().format("%Y-%m-%d %H:%M:%S").to_string()
+    }))
+}
+
+pub fn machine_list(paths: &DatabasePaths) -> Result<Value, String> {
+    let conn = open_read_only(&paths.primary)?;
+    let mut output = Vec::new();
+    let today = Local::now().date_naive().format("%Y-%m-%d").to_string();
+    for machine in machines(&conn)? {
+        let id = machine["id"].as_i64().unwrap_or_default();
+        let rows = daily_rows(&conn, id, 30)?;
+        let today_prints = rows.iter().find(|(day, _)| day == &today).map(|(_, value)| *value).unwrap_or(0);
+        let yesterday_prints = rows.iter().rev().find(|(day, _)| day < &today).map(|(_, value)| *value).unwrap_or(0);
+        let ip = machine["ip"].as_str().unwrap_or("");
+        let online = crate::ping::check_printer(ip).map(|result| result.online).unwrap_or(false);
+        let counter = latest_counter(&conn, id)?;
+        output.push(json!({
+            "id": id,
+            "name": machine["name"],
+            "brand": machine["brand"],
+            "model": machine["model"],
+            "ip": ip,
+            "online": online,
+            "today": today_prints,
+            "yesterday": yesterday_prints,
+            "current_counter": counter
+        }));
+    }
+    Ok(Value::Array(output))
+}
+
+pub fn reports(paths: &DatabasePaths) -> Result<Value, String> {
+    let conn = open_read_only(&paths.primary)?;
+    let mut output = Vec::new();
+    for machine in machines(&conn)? {
+        let id = machine["id"].as_i64().unwrap_or_default();
+        for (day, prints) in daily_rows(&conn, id, 30)? {
+            output.push(json!({
+                "machine_id": id,
+                "machine_name": machine["name"],
+                "date": day,
+                "prints": prints
+            }));
+        }
+    }
+    Ok(Value::Array(output))
+}
+
+pub fn analytics_daily(paths: &DatabasePaths, days: i64) -> Result<Value, String> {
+    let conn = open_read_only(&paths.primary)?;
+    let start = (Local::now().date_naive() - Duration::days(days - 1)).format("%Y-%m-%d").to_string();
+    let mut totals = std::collections::BTreeMap::<String, i64>::new();
+    for machine in machines(&conn)? {
+        for (day, clicks) in daily_rows(&conn, machine["id"].as_i64().unwrap_or_default(), days)? {
+            if day >= start { *totals.entry(day).or_default() += clicks; }
+        }
+    }
+    let data = totals.into_iter().map(|(date, clicks)| json!({"date":date,"clicks":clicks})).collect::<Vec<_>>();
+    Ok(json!({"range_days":days,"data":data}))
+}
+
+pub fn analytics_heatmap(paths: &DatabasePaths, days: i64) -> Result<Value, String> {
+    let conn = open_read_only(&paths.primary)?;
+    let start = (Local::now().naive_local() - Duration::days(days)).format("%Y-%m-%d").to_string();
+    let mut matrix = vec![vec![0_i64; 48]; 7];
+    let mut stmt = conn.prepare("SELECT ts,clicks FROM analytics_30min WHERE ts>=?1")
+        .map_err(|error| error.to_string())?;
+    let rows = stmt.query_map([start], |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)))
+        .map_err(|error| error.to_string())?;
+    for row in rows {
+        let (ts, clicks) = row.map_err(|error| error.to_string())?;
+        if let Ok(dt) = NaiveDateTime::parse_from_str(&ts, "%Y-%m-%d %H:%M:%S") {
+            let slot = (dt.hour() * 2 + u32::from(dt.minute() >= 30)) as usize;
+            matrix[dt.weekday().num_days_from_monday() as usize][slot] += clicks;
+        }
+    }
+    Ok(json!({"days":["Mon","Tue","Wed","Thu","Fri","Sat","Sun"],"slots":matrix}))
+}
+
+pub fn analytics_live(paths: &DatabasePaths) -> Result<Value, String> {
+    let conn = open_read_only(&paths.primary)?;
+    let today = Local::now().date_naive().format("%Y-%m-%d").to_string();
+    let mut stmt = conn.prepare(
+        "SELECT ts,SUM(clicks) FROM analytics_30min WHERE ts LIKE ?1 GROUP BY ts ORDER BY ts"
+    ).map_err(|error| error.to_string())?;
+    let rows = stmt.query_map([format!("{today}%")], |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)))
+        .map_err(|error| error.to_string())?;
+    let mut output = serde_json::Map::new();
+    for row in rows {
+        let (ts, clicks) = row.map_err(|error| error.to_string())?;
+        if ts.len() >= 16 { output.insert(ts[11..16].to_string(), json!(clicks)); }
+    }
+    Ok(Value::Object(output))
+}
+
+pub fn analytics_peak(paths: &DatabasePaths) -> Result<Value, String> {
+    let conn = open_read_only(&paths.primary)?;
+    let row: Option<(String, i64)> = conn.query_row(
+        "SELECT strftime('%H',ts),SUM(clicks) AS total FROM analytics_30min GROUP BY strftime('%H',ts) ORDER BY total DESC LIMIT 1",
+        [], |row| Ok((row.get(0)?, row.get(1)?))
+    ).optional().map_err(|error| error.to_string())?;
+    Ok(match row {
+        Some((hour, clicks)) => json!({"hour":hour.parse::<i64>().unwrap_or(0),"clicks":clicks}),
+        None => json!({"hour":null,"clicks":0}),
+    })
+}
+
+use chrono::Timelike;
+use chrono::Datelike;
+
+pub fn database_status(paths: &DatabasePaths) -> Value {
+    json!({
+        "primary_exists": paths.primary_exists(),
+        "primary_path": paths.primary.display().to_string(),
+        "consumables_exists": paths.consumables_exists(),
+        "consumables_path": paths.consumables.display().to_string()
+    })
+}
