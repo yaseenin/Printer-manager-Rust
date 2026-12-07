@@ -1,3 +1,5 @@
+mod database;
+
 use serde::Serialize;
 use tracing_subscriber::EnvFilter;
 
@@ -21,6 +23,13 @@ fn get_engine_status() -> EngineStatus {
     }
 }
 
+/// Inspect an existing SQLite file without modifying it.
+/// Call once for the primary Print Shop database and once for consumables.db.
+#[tauri::command]
+fn inspect_sqlite_database(path: String) -> Result<database::DatabaseInspection, String> {
+    database::inspect_database(&path)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let filter = EnvFilter::try_from_default_env()
@@ -32,7 +41,10 @@ pub fn run() {
         .try_init();
 
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![get_engine_status])
+        .invoke_handler(tauri::generate_handler![
+            get_engine_status,
+            inspect_sqlite_database
+        ])
         .run(tauri::generate_context!())
         .expect("failed to run Printer Manager");
 }
