@@ -336,3 +336,25 @@ pub fn save_detected_serial(
 
     Ok(true)
 }
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct ActivePrinter {
+    pub id: i64,
+    pub name: String,
+    pub ip: String,
+}
+
+/// Load configured printers without assuming optional legacy columns exist.
+pub fn active_printers(paths: &DatabasePaths) -> Result<Vec<ActivePrinter>, String> {
+    let conn = open_read_only(&paths.primary)?;
+    let sql = if has_column(&conn, "machines", "active")? {
+        "SELECT id, name, ip FROM machines WHERE COALESCE(active, 1) != 0 ORDER BY id"
+    } else {
+        "SELECT id, name, ip FROM machines ORDER BY id"
+    };
+    let mut stmt = conn.prepare(sql).map_err(|error| error.to_string())?;
+    let rows = stmt.query_map([], |row| Ok(ActivePrinter {
+        id: row.get(0)?, name: row.get(1)?, ip: row.get(2)?,
+    })).map_err(|error| error.to_string())?;
+    rows.collect::<Result<Vec<_>, _>>().map_err(|error| error.to_string())
+}
