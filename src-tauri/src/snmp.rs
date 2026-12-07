@@ -31,27 +31,27 @@ const DEVICE_STATUS_OID: &str = "1.3.6.1.2.1.25.3.2.1.5.1";
 const PRINTER_STATUS_OID: &str = "1.3.6.1.2.1.25.3.5.1.1.1";
 const ERROR_STATE_OID: &str = "1.3.6.1.2.1.25.3.5.1.2.1";
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct TonerLevel {
     pub level: i32,
     pub status: String,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct PaperTray {
     pub name: String,
     pub status: String,
     pub sheets: i64,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct PrinterAlert {
     #[serde(rename = "type")]
     pub alert_type: String,
     pub message: String,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct PrinterSnmpInfo {
     pub ip: String,
     pub snmp_reachable: bool,
