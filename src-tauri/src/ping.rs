@@ -48,3 +48,29 @@ pub fn check_printer(ip: &str) -> Result<PingResult, String> {
         Err(error) => Err(format!("Could not run system ping for {ip}: {error}")),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_non_ip_addresses() {
+        let result = check_printer("not-an-ip");
+        assert!(result.is_err());
+        assert!(result.unwrap_err().contains("Invalid printer IP address"));
+    }
+
+    #[test]
+    fn accepts_ipv4_syntax_before_network_probe() {
+        // This test only verifies input parsing; it does not require a printer
+        // to be reachable on the test machine.
+        let address: IpAddr = "192.0.2.10".parse().expect("valid IPv4 address");
+        assert_eq!(address.to_string(), "192.0.2.10");
+    }
+
+    #[test]
+    fn accepts_ipv6_syntax_before_network_probe() {
+        let address: IpAddr = "2001:db8::10".parse().expect("valid IPv6 address");
+        assert_eq!(address.to_string(), "2001:db8::10");
+    }
+}
