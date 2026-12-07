@@ -1,3 +1,4 @@
+mod api;
 mod database;
 mod monitoring;
 mod ping;
@@ -164,6 +165,10 @@ pub fn run() {
                 .try_init();
             app.manage(LoggingGuard(guard));
 
+            let api_server = tauri::async_runtime::block_on(api::start())
+                .map_err(std::io::Error::other)?;
+            app.manage(api_server);
+
             let show_item = MenuItem::with_id(app, "show", "Open Printer Manager", true, None::<&str>)?;
             let quit_item = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&show_item, &quit_item])?;
@@ -234,6 +239,10 @@ pub fn run() {
                     monitoring::stop_monitoring_state(&state)
                 ) {
                     tracing::error!("Monitoring shutdown failed: {error}");
+                }
+                let api_server = app_handle.state::<api::ApiServerHandle>();
+                if let Err(error) = tauri::async_runtime::block_on(api::stop(&api_server)) {
+                    tracing::error!("API server shutdown failed: {error}");
                 }
                 tracing::info!("Printer Manager shutdown complete");
             }
