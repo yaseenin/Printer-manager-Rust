@@ -1,179 +1,105 @@
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
 
 type Section = "Overview" | "Printers" | "Analytics" | "Reports" | "Consumables" | "Settings";
-type FleetFilter = "All" | "Online" | "Offline";
-type SortMode =
-  | "Selected day clicks high→low"
-  | "Selected day clicks low→high"
-  | "Online first"
-  | "Offline first"
-  | "By Name A→Z"
-  | "By Name Z→A";
-
-type TonerLevel = { level: number; status: "ok" | "low" | "critical" };
-type TrayInfo = { name: string; status: string; sheets: number };
-type Printer = {
-  id: number;
-  name: string;
-  ip: string;
-  brand: string;
-  model: string;
-  serial?: string;
-  isColor: boolean;
-  online: boolean | null;
-  lastSeen?: string;
-  totalPages?: number;
-  todayClicks?: number;
-  yesterdayClicks?: number;
-  alerts: string[];
-  toner: Partial<Record<"black" | "cyan" | "magenta" | "yellow", TonerLevel>>;
-  trays: TrayInfo[];
-};
-
-const sections: Section[] = ["Overview", "Printers", "Analytics", "Reports", "Consumables", "Settings"];
-const sortModes: SortMode[] = [
-  "Selected day clicks high→low",
-  "Selected day clicks low→high",
-  "Online first",
-  "Offline first",
-  "By Name A→Z",
-  "By Name Z→A",
-];
-
-// The list remains empty until the Rust database and monitoring commands are connected.
-// Do not insert demo printers or fabricated counter/status values here.
-const printers: Printer[] = [];
-
-function formatNumber(value?: number) {
-  return value === undefined ? "—" : value.toLocaleString();
+type Toner = { level: number; status: string };
+type Tray = { name: string; status: string; sheets: number };
+type SnmpInfo = { ip: string; snmp_reachable: boolean; total_impressions?: number; serial_number?: string; toner: Record<string,Toner>; trays: Record<string,Tray>; alerts: {type:string;message:string}[]; errors: string[] };
+type SnmpItem = { machine_id:number; name:string; info?:SnmpInfo; error?:string; last_checked_at:string };
+type Printer = { id:number; name:string; ip:string; brand?:string; model?:string; online:boolean; today:number; yesterday:number; current_counter?:{timestamp:string;total_impressions:number}; serial?:string; snmp?:SnmpInfo };
+type Dashboard = { total_machines:number; online:number; offline:number; today_prints:number; last_sync:string };
+type Daily = { range_days:number; data:{date:string;clicks:number}[] };
+type Report = { machine_id:number; machine_name:string; date:string; prints:number };
+type Consumable = { machine_id:number; code:string; name:string; category:string; last_counter:number; note:string };
+type ConsumableLog = { ts:string; machine_id:number; code:string; name:string; old_counter:number; new_counter:number; yield_used:number; note:string };
+type DbStatus = {primary_exists:boolean;primary_path:string;consumables_exists:boolean;consumables_path:string};
+type Engine = {application:string;version:string;engine:string;monitoring_started:boolean;database_connected:boolean};
+const sections:Section[]=["Overview","Printers","Analytics","Reports","Consumables","Settings"];
+const n=(v?:number)=>v===undefined||v===null?"—":v.toLocaleString();
+const today=()=>new Date().toISOString().slice(0,10);
+function csvDownload(filename:string, rows:string[][]) {
+  const csv=rows.map(row=>row.map(value=>'"'+String(value??"").replaceAll('"','""')+'"').join(",")).join("\r\n");
+  const blob=new Blob(["\uFEFF"+csv],{type:"text/csv;charset=utf-8"});
+  const url=URL.createObjectURL(blob); const a=document.createElement("a"); a.href=url; a.download=filename; a.click(); URL.revokeObjectURL(url);
 }
-
-function PrinterTile({ printer }: { printer: Printer }) {
-  const tonerEntries = Object.entries(printer.toner);
-  return (
-    <article className="printer-card">
-      <div className="printer-card-header">
-        <div className="printer-icon" aria-hidden="true">▤</div>
-        <div className="printer-identity">
-          <h3 title={printer.name}>{printer.name || "Unnamed"}</h3>
-          <p>{[printer.brand, printer.model].filter(Boolean).join(" ") || "Printer model not specified"}</p>
-          <p>IP: {printer.ip}</p>
-          <p>SN: {printer.serial || "Not available"}</p>
-          <span className={printer.online === null ? "printer-status checking" : printer.online ? "printer-status online" : "printer-status offline"}>
-            {printer.online === null ? "Checking" : printer.online ? "Online" : "Offline"}
-          </span>
-          {!printer.online && printer.lastSeen && <small className="last-seen">Last: {printer.lastSeen}</small>}
-        </div>
-        <div className="day-counters">
-          <strong>{formatNumber(printer.todayClicks)}</strong><span>Today</span>
-          <b>{formatNumber(printer.yesterdayClicks)}</b><span>Yesterday</span>
-        </div>
-      </div>
-      <div className="printer-details">
-        <div className="detail-row"><span>Device</span><strong>{printer.online === null ? "Checking…" : printer.online ? "Running" : "Offline"}</strong></div>
-        <div className="detail-row"><span>Total impressions</span><strong>{formatNumber(printer.totalPages)}</strong></div>
-        <div className="detail-section">
-          <h4>Alerts</h4>
-          {printer.alerts.length ? printer.alerts.slice(0, 3).map((alert, index) => <p className="alert-line" key={index}>⚠ {alert}</p>) : <p className="muted-line">No reported errors</p>}
-          {printer.alerts.length > 3 && <p className="muted-line">+{printer.alerts.length - 3} more</p>}
-        </div>
-        {tonerEntries.length > 0 && <div className="detail-section">
-          <h4>Toner</h4>
-          <div className="toner-list">{tonerEntries.map(([color, info]) => (
-            <span className={`toner-chip toner-${info.status}`} key={color}>{color}: {info.level}%</span>
-          ))}</div>
-        </div>}
-        {printer.trays.length > 0 && <div className="detail-section">
-          <h4>Paper trays</h4>
-          {printer.trays.map((tray) => <p className="tray-line" key={tray.name}>{tray.name}: {tray.status === "ok" ? `${tray.sheets} sheets` : tray.status}</p>)}
-        </div>}
-      </div>
-    </article>
-  );
+function BarChart({data}:{data:{date:string;clicks:number}[]}) {
+  const max=Math.max(1,...data.map(x=>x.clicks));
+  return <div className="bar-chart">{data.map(item=><div className="bar-column" key={item.date} title={item.date+": "+item.clicks.toLocaleString()}><strong>{item.clicks?item.clicks.toLocaleString():""}</strong><div className="bar-track"><i style={{height:(item.clicks/max*100)+"%"}}/></div><small>{item.date.slice(5)}</small></div>)}</div>;
 }
-
-function FleetWorkspace() {
-  const [filter, setFilter] = useState<FleetFilter>("All");
-  const [sort, setSort] = useState<SortMode>("Selected day clicks high→low");
-  const visiblePrinters = useMemo(() => {
-    const result = printers.filter((printer) =>
-      filter === "All" || (filter === "Online" ? printer.online === true : printer.online === false)
-    );
-    result.sort((a, b) => {
-      switch (sort) {
-        case "Online first": return Number(b.online === true) - Number(a.online === true) || a.name.localeCompare(b.name);
-        case "Offline first": return Number(b.online === false) - Number(a.online === false) || a.name.localeCompare(b.name);
-        case "By Name A→Z": return a.name.localeCompare(b.name);
-        case "By Name Z→A": return b.name.localeCompare(a.name);
-        case "Selected day clicks low→high": return (a.todayClicks ?? -1) - (b.todayClicks ?? -1);
-        default: return (b.todayClicks ?? -1) - (a.todayClicks ?? -1);
-      }
-    });
-    return result;
-  }, [filter, sort]);
-
-  return (
-    <>
-      <section className="fleet-toolbar">
-        <div className="toolbar-title"><span className="eyebrow">DEVICE FLEET</span><h2>Printer overview</h2></div>
-        <button className="refresh-button" type="button" disabled title="Available after database and monitoring integration">↻ Refresh</button>
-      </section>
-      <section className="summary-card">
-        <div className="summary-heading"><div><span className="eyebrow">PRINT ACTIVITY</span><h3>Daily impressions</h3></div><span className="summary-period">Last 7 days · Monday view will use 14 days</span></div>
-        <div className="summary-empty">Daily totals will appear here after the existing SQLite history is connected.</div>
-      </section>
-      <section className="fleet-controls">
-        <div className="filter-group" aria-label="Filter printers">
-          {(["All", "Online", "Offline"] as FleetFilter[]).map((value) => (
-            <button key={value} type="button" className={filter === value ? "filter-button selected" : "filter-button"} onClick={() => setFilter(value)}>{value}</button>
-          ))}
-        </div>
-        <label className="sort-control">Sort by
-          <select value={sort} onChange={(event) => setSort(event.target.value as SortMode)}>
-            {sortModes.map((mode) => <option key={mode}>{mode}</option>)}
-          </select>
-        </label>
-        <span className="device-count">{visiblePrinters.length} devices</span>
-      </section>
-      {visiblePrinters.length ? <section className="printer-grid">{visiblePrinters.map((printer) => <PrinterTile key={printer.id} printer={printer} />)}</section> : (
-        <section className="empty-fleet">
-          <div className="empty-printer-icon">▤</div>
-          <h3>No printer records loaded</h3>
-          <p>The dashboard layout and printer tile fields are in place. The next step is connecting the existing <code>machines</code>, <code>machine_counters</code> and analytics tables without changing their data.</p>
-          <span className="database-state"><i /> Database not connected · No live polling</span>
-        </section>
-      )}
-    </>
-  );
+function PrinterCard({printer}:{printer:Printer}) {
+ const [expanded,setExpanded]=useState(false); const snmp=printer.snmp;
+ const toner=Object.entries(snmp?.toner??{});
+ const trays=Object.values(snmp?.trays??{});
+ const alerts=[...(snmp?.alerts??[]).map(a=>a.message),...(snmp?.errors??[])];
+ return <article className="printer-card">
+  <div className="printer-card-header"><div className="printer-icon">▤</div><div className="printer-identity"><h3>{printer.name||"Unnamed printer"}</h3><p>{[printer.brand,printer.model].filter(Boolean).join(" ")||"Model not specified"}</p><p>IP: {printer.ip}</p><p>SN: {snmp?.serial_number||"Not available"}</p><span className={"printer-status "+(printer.online?"online":"offline")}>{printer.online?"Online":"Offline"}</span></div><div className="day-counters"><strong>{n(printer.today)}</strong><span>Today</span><b>{n(printer.yesterday)}</b><span>Yesterday</span></div></div>
+  <div className="printer-details"><div className="detail-row"><span>Total impressions</span><strong>{n(snmp?.total_impressions??printer.current_counter?.total_impressions)}</strong></div><div className="detail-row"><span>SNMP</span><strong>{snmp?.snmp_reachable?"Reachable":snmp?"Unavailable":"Waiting for poll"}</strong></div>
+  <button className="text-button" onClick={()=>setExpanded(!expanded)}>{expanded?"Hide details":"Show toner, trays & alerts"}</button>
+  {expanded&&<><div className="detail-section"><h4>Alerts</h4>{alerts.length?alerts.map((a,i)=><p className="alert-line" key={i}>⚠ {a}</p>):<p className="muted-line">No reported errors</p>}</div><div className="detail-section"><h4>Toner</h4>{toner.length?<div className="toner-list">{toner.map(([color,item])=><span className={"toner-chip toner-"+item.status} key={color}>{color}: {item.level}%</span>)}</div>:<p className="muted-line">No toner data reported</p>}</div><div className="detail-section"><h4>Paper trays</h4>{trays.length?trays.map(t=><p className="tray-line" key={t.name}>{t.name}: {t.status==="ok"?t.sheets+" sheets":t.status}</p>):<p className="muted-line">No tray data reported</p>}</div></>}
+  </div>
+ </article>;
 }
-
-function PlaceholderSection({ section }: { section: Exclude<Section, "Overview" | "Printers"> }) {
-  const descriptions: Record<typeof section, string> = {
-    Analytics: "Historical activity, peak periods and machine-level analytics will be migrated from the existing analytics tables.",
-    Reports: "Daily reports and export workflows will be migrated with their current calculations and formats.",
-    Consumables: "Consumable inventory and usage history will remain connected to the separate consumables database.",
-    Settings: "Application settings and printer configuration will be migrated without changing existing behavior.",
-  };
-  return <section className="empty-fleet section-placeholder"><div className="eyebrow">{section.toUpperCase()}</div><h2>{section} workspace</h2><p>{descriptions[section]}</p><span className="database-state"><i /> Not migrated yet</span></section>;
-}
-
 export default function App() {
-  const [activeSection, setActiveSection] = useState<Section>("Overview");
-  return (
-    <div className="app-shell">
-      <aside className="sidebar">
-        <div className="brand"><div className="brand-mark">P</div><div><div className="brand-title">Printer Manager</div><div className="brand-subtitle">LOCAL FLEET CONTROL</div></div></div>
-        <div className="nav-label">WORKSPACE</div>
-        <nav aria-label="Main navigation">
-          {sections.map((section) => <button className={activeSection === section ? "nav-item active" : "nav-item"} key={section} onClick={() => setActiveSection(section)} type="button"><span className="nav-indicator" />{section}</button>)}
-        </nav>
-        <div className="sidebar-footer"><span className="status-dot" />Rust engine · Not connected</div>
-      </aside>
-      <main className="main-content">
-        <header className="topbar"><div><div className="eyebrow">PRINT SHOP OPERATIONS</div><h1>{activeSection}</h1></div><div className="connection-status"><span className="status-dot" />Database disconnected</div></header>
-        {activeSection === "Overview" || activeSection === "Printers" ? <FleetWorkspace /> : <PlaceholderSection section={activeSection} />}
-        <footer className="page-footer"><span>Printer Manager Rust</span><span>Migration build · 0.1.0</span></footer>
-      </main>
-    </div>
-  );
+ const [section,setSection]=useState<Section>("Overview");
+ const [dashboard,setDashboard]=useState<Dashboard|null>(null);
+ const [printers,setPrinters]=useState<Printer[]>([]);
+ const [daily,setDaily]=useState<Daily|null>(null);
+ const [heatmap,setHeatmap]=useState<{days:string[];slots:number[][]}|null>(null);
+ const [live,setLive]=useState<Record<string,number>>({});
+ const [peak,setPeak]=useState<{hour:number|null;clicks:number}|null>(null);
+ const [reports,setReports]=useState<Report[]>([]);
+ const [consumables,setConsumables]=useState<Consumable[]>([]);
+ const [logs,setLogs]=useState<ConsumableLog[]>([]);
+ const [db,setDb]=useState<DbStatus|null>(null);
+ const [engine,setEngine]=useState<Engine|null>(null);
+ const [snmpState,setSnmpState]=useState<{running:boolean;interval_seconds:number;printer_count:number;last_cycle_at?:string;last_error?:string;printers:SnmpItem[]}|null>(null);
+ const [busy,setBusy]=useState(false); const [error,setError]=useState("");
+ const [range,setRange]=useState(7); const [refreshSeconds,setRefreshSeconds]=useState(Number(localStorage.getItem("pm.refreshSeconds")||30));
+ const [theme,setTheme]=useState(localStorage.getItem("pm.theme")||"dark");
+ const [reportMachine,setReportMachine]=useState("all"); const [reportFrom,setReportFrom]=useState(""); const [reportTo,setReportTo]=useState(today());
+ const [consumableMachine,setConsumableMachine]=useState("all"); const [category,setCategory]=useState("all"); const [showLogs,setShowLogs]=useState(false);
+ const refresh=useCallback(async()=>{
+  setBusy(true); setError("");
+  const tasks=await Promise.allSettled([
+   invoke<Dashboard>("get_dashboard_data"),invoke<Printer[]>("get_machine_list"),invoke<Daily>("get_analytics_daily",{days:range}),
+   invoke<{days:string[];slots:number[][]}>("get_analytics_heatmap",{days:range}),invoke<Record<string,number>>("get_analytics_live"),
+   invoke<{hour:number|null;clicks:number}>("get_analytics_peak"),invoke<Report[]>("get_reports_data"),
+   invoke<Consumable[]>("get_consumables_data"),invoke<ConsumableLog[]>("get_consumable_logs"),
+   invoke<DbStatus>("get_database_paths"),invoke<Engine>("get_engine_status"),
+   invoke<{running:boolean;interval_seconds:number;printer_count:number;last_cycle_at?:string;last_error?:string;printers:SnmpItem[]}>("get_snmp_monitoring_status")
+  ]);
+  const setters=[setDashboard,setPrinters,setDaily,setHeatmap,setLive,setPeak,setReports,setConsumables,setLogs,setDb,setEngine,setSnmpState] as const;
+  const failures:string[]=[];
+  tasks.forEach((result,index)=>{if(result.status==="fulfilled") (setters[index] as (v:unknown)=>void)(result.value); else failures.push(String(result.reason));});
+  if(failures.length) setError(failures.join(" · "));
+  setBusy(false);
+ },[range]);
+ useEffect(()=>{void refresh();},[refresh]);
+ useEffect(()=>{const timer=window.setInterval(()=>void refresh(),Math.max(10,refreshSeconds)*1000);return()=>window.clearInterval(timer);},[refresh,refreshSeconds]);
+ useEffect(()=>{document.documentElement.dataset.theme=theme;localStorage.setItem("pm.theme",theme);},[theme]);
+ useEffect(()=>{localStorage.setItem("pm.refreshSeconds",String(refreshSeconds));},[refreshSeconds]);
+ const snmpById=useMemo(()=>new Map((snmpState?.printers??[]).map(p=>[p.machine_id,p.info])),[snmpState]);
+ const fleet=useMemo(()=>printers.map(p=>({...p,snmp:snmpById.get(p.id)})),[printers,snmpById]);
+ const filteredReports=useMemo(()=>reports.filter(r=>(reportMachine==="all"||String(r.machine_id)===reportMachine)&&(!reportFrom||r.date>=reportFrom)&&(!reportTo||r.date<=reportTo)),[reports,reportMachine,reportFrom,reportTo]);
+ const machineName=(id:number)=>printers.find(p=>p.id===id)?.name||"Machine "+id;
+ const filteredConsumables=useMemo(()=>consumables.filter(c=>(consumableMachine==="all"||String(c.machine_id)===consumableMachine)&&(category==="all"||c.category===category)),[consumables,consumableMachine,category]);
+ async function reloadConsumables(){const [items,history]=await Promise.all([invoke<Consumable[]>("get_consumables_data"),invoke<ConsumableLog[]>("get_consumable_logs")]);setConsumables(items);setLogs(history);}
+ async function seedConsumables(){const selected=printers.filter(p=>consumableMachine==="all"||String(p.id)===consumableMachine);if(!selected.length){alert("No printer selected.");return;}try{let count=0;for(const p of selected){count+=await invoke<number>("seed_machine_consumables",{machineId:p.id,currentCounter:p.current_counter?.total_impressions??0});}await reloadConsumables();alert("Added "+count+" missing consumable records.");}catch(e){setError(String(e));}}
+ async function editNote(item:Consumable){const note=window.prompt("Consumable note",item.note||"");if(note===null)return;try{await invoke("update_consumable_note",{machineId:item.machine_id,code:item.code,note});await reloadConsumables();}catch(e){setError(String(e));}}
+ async function resetItem(item:Consumable){const raw=window.prompt("Enter the new counter reading for "+item.name,item.last_counter.toString());if(raw===null)return;const value=Number(raw);if(!Number.isSafeInteger(value)||value<0){alert("Enter a valid non-negative whole number.");return;}const note=window.prompt("Reset note (optional)","")??"";try{await invoke("reset_consumable",{machineId:item.machine_id,code:item.code,newCounter:value,note});await reloadConsumables();}catch(e){setError(String(e));}}
+ function exportReports(){csvDownload("printer-reports-"+today()+".csv",[["Machine","Machine ID","Date","Prints"],...filteredReports.map(r=>[r.machine_name,r.machine_id.toString(),r.date,r.prints.toString()])]);}
+ function exportAnalytics(){csvDownload("printer-analytics-"+today()+".csv",[["Date","Prints"],...(daily?.data??[]).map(x=>[x.date,String(x.clicks)])]);}
+ const activePrinter=printers.length;
+ return <div className="app-shell">
+  <aside className="sidebar"><div className="brand"><div className="brand-mark">P</div><div><div className="brand-title">Printer Manager</div><div className="brand-subtitle">LOCAL FLEET CONTROL</div></div></div><div className="nav-label">WORKSPACE</div><nav aria-label="Main navigation">{sections.map(s=><button className={section===s?"nav-item active":"nav-item"} key={s} onClick={()=>setSection(s)}><span className="nav-indicator"/>{s}</button>)}</nav><div className="sidebar-footer"><span className={"status-dot "+(db?.primary_exists?"good":"")}/>{db?.primary_exists?"Database connected":"Database unavailable"}</div></aside>
+  <main className="main-content"><header className="topbar"><div><div className="eyebrow">PRINT SHOP OPERATIONS</div><h1>{section}</h1></div><div className="top-actions"><span className="connection-status"><i className={"status-dot "+(db?.primary_exists?"good":"")}/>{db?.primary_exists?"SQLite connected":"Database disconnected"}</span><button className="refresh-button" onClick={()=>void refresh()} disabled={busy}>{busy?"Refreshing…":"↻ Refresh"}</button></div></header>
+  {error&&<div className="error-banner"><span>{error}</span><button onClick={()=>setError("")}>×</button></div>}
+  {section==="Overview"&&<><section className="kpi-grid"><div className="kpi-card"><span>Printers</span><strong>{n(dashboard?.total_machines)}</strong><small>Configured machines</small></div><div className="kpi-card"><span>Online</span><strong className="green-text">{n(dashboard?.online)}</strong><small>Reachable devices</small></div><div className="kpi-card"><span>Offline</span><strong className="red-text">{n(dashboard?.offline)}</strong><small>Not reachable</small></div><div className="kpi-card"><span>Today's prints</span><strong>{n(dashboard?.today_prints)}</strong><small>From stored counter history</small></div></section><section className="panel"><div className="panel-heading"><div><span className="eyebrow">PRINT ACTIVITY</span><h2>Daily impressions</h2></div><select value={range} onChange={e=>setRange(Number(e.target.value))}><option value={7}>7 days</option><option value={30}>30 days</option><option value={90}>90 days</option></select></div><BarChart data={daily?.data??[]}/></section><section className="panel"><div className="panel-heading"><div><span className="eyebrow">FLEET STATUS</span><h2>Printer status</h2></div><button className="text-button" onClick={()=>setSection("Printers")}>View all printers →</button></div><div className="compact-printer-list">{fleet.map(p=><div className="compact-printer" key={p.id}><span className={"status-dot "+(p.online?"good":"bad")}/><strong>{p.name}</strong><span>{p.ip}</span><b>{p.online?"Online":"Offline"}</b></div>)}</div></section></>}
+  {section==="Printers"&&<><section className="fleet-toolbar"><div className="toolbar-title"><span className="eyebrow">DEVICE FLEET</span><h2>{activePrinter} configured printers</h2></div><span className="muted-text">SNMP refresh: {snmpState?.interval_seconds??60}s · Last cycle: {snmpState?.last_cycle_at??"Waiting"}</span></section><section className="printer-grid">{fleet.map(p=><PrinterCard printer={p} key={p.id}/>)}</section>{!fleet.length&&<div className="empty-fleet"><h3>No printer records loaded</h3><p>Check that the original SQLite database is in the configured data folder.</p></div>}</>}
+  {section==="Analytics"&&<><section className="toolbar-row"><div className="range-tabs">{[1,7,30,90].map(d=><button className={range===d?"selected":""} key={d} onClick={()=>setRange(d)}>{d===1?"Today":d===7?"7 days":d===30?"30 days":"90 days"}</button>)}</div><button className="secondary-button" onClick={exportAnalytics}>Export CSV</button></section><section className="kpi-grid"><div className="kpi-card"><span>Peak hour</span><strong>{peak?.hour===null||peak?.hour===undefined?"—":String(peak.hour).padStart(2,"0")+":00"}</strong><small>{n(peak?.clicks)} prints in busiest hour</small></div><div className="kpi-card"><span>Tracked intervals today</span><strong>{Object.keys(live).length}</strong><small>30-minute buckets</small></div><div className="kpi-card"><span>Range total</span><strong>{n((daily?.data??[]).reduce((a,b)=>a+b.clicks,0))}</strong><small>Prints recorded in selected range</small></div></section><section className="panel"><div className="panel-heading"><div><span className="eyebrow">HISTORICAL ACTIVITY</span><h2>Daily print volume</h2></div></div><BarChart data={daily?.data??[]}/></section><section className="panel"><div className="panel-heading"><div><span className="eyebrow">WEEKLY PATTERN</span><h2>Activity heatmap · 30-minute slots</h2></div></div><div className="heatmap-wrap"><div className="heatmap">{(heatmap?.days??[]).map((day,i)=><div className="heat-row" key={day}><b>{day}</b>{(heatmap?.slots[i]??[]).map((v,j)=><i key={j} title={day+" "+String(Math.floor(j/2)).padStart(2,"0")+":"+(j%2?"30":"00")+" · "+v+" prints"} style={{opacity:v?Math.max(.18,Math.min(1,v/Math.max(1,...(heatmap?.slots.flat()??[1])))):.06}}/>)}</div>)}</div></div><p className="muted-text">Each cell represents a 30-minute period. Empty cells indicate no recorded prints.</p></section><section className="panel"><div className="panel-heading"><div><span className="eyebrow">LIVE TODAY</span><h2>Recorded 30-minute intervals</h2></div></div><div className="live-grid">{Object.entries(live).sort(([a],[b])=>a.localeCompare(b)).map(([slot,value])=><div key={slot}><span>{slot}</span><strong>{n(value)}</strong></div>)}</div>{!Object.keys(live).length&&<p className="muted-text">No 30-minute analytics rows have been recorded today.</p>}</section></>}
+  {section==="Reports"&&<><section className="panel"><div className="panel-heading"><div><span className="eyebrow">REPORT FILTERS</span><h2>Print history</h2></div><button className="secondary-button" onClick={exportReports}>Export filtered CSV</button></div><div className="filter-form"><label>Printer<select value={reportMachine} onChange={e=>setReportMachine(e.target.value)}><option value="all">All printers</option>{printers.map(p=><option value={p.id} key={p.id}>{p.name}</option>)}</select></label><label>From<input type="date" value={reportFrom} onChange={e=>setReportFrom(e.target.value)}/></label><label>To<input type="date" value={reportTo} onChange={e=>setReportTo(e.target.value)}/></label><button className="secondary-button" onClick={()=>{setReportFrom("");setReportTo(today());setReportMachine("all");}}>Clear filters</button></div><p className="muted-text">Report data currently uses the latest 30 days returned by the legacy-compatible report query.</p><div className="table-wrap"><table><thead><tr><th>Date</th><th>Printer</th><th>Machine ID</th><th className="numeric">Prints</th></tr></thead><tbody>{filteredReports.slice().sort((a,b)=>b.date.localeCompare(a.date)).map((r,i)=><tr key={r.machine_id+"-"+r.date+"-"+i}><td>{r.date}</td><td>{r.machine_name}</td><td>{r.machine_id}</td><td className="numeric">{n(r.prints)}</td></tr>)}</tbody></table></div><div className="table-footer">{filteredReports.length} report rows</div></section></>}
+  {section==="Consumables"&&<><section className="panel"><div className="panel-heading"><div><span className="eyebrow">PARTS & SERVICE TRACKING</span><h2>Consumables inventory</h2></div><div className="panel-actions"><button className="secondary-button" onClick={()=>setShowLogs(!showLogs)}>{showLogs?"Inventory":"Usage history"}</button><button className="primary-button" onClick={()=>void seedConsumables()}>Add missing master items</button></div></div><div className="filter-form"><label>Printer<select value={consumableMachine} onChange={e=>setConsumableMachine(e.target.value)}><option value="all">All printers</option>{printers.map(p=><option value={p.id} key={p.id}>{p.name}</option>)}</select></label>{!showLogs&&<label>Category<select value={category} onChange={e=>setCategory(e.target.value)}><option value="all">All categories</option>{Array.from(new Set(consumables.map(c=>c.category))).sort().map(c=><option key={c} value={c}>{c}</option>)}</select></label>}</div>{showLogs?<div className="table-wrap"><table><thead><tr><th>Date</th><th>Printer</th><th>Consumable</th><th>Old</th><th>New</th><th>Yield used</th><th>Note</th></tr></thead><tbody>{logs.filter(l=>consumableMachine==="all"||String(l.machine_id)===consumableMachine).map((l,i)=><tr key={i}><td>{l.ts}</td><td>{machineName(l.machine_id)}</td><td>{l.name}</td><td>{n(l.old_counter)}</td><td>{n(l.new_counter)}</td><td>{n(l.yield_used)}</td><td>{l.note}</td></tr>)}</tbody></table></div>:<div className="table-wrap"><table><thead><tr><th>Printer</th><th>Part</th><th>Category</th><th>Last counter</th><th>Note</th><th>Actions</th></tr></thead><tbody>{filteredConsumables.map(item=><tr key={item.machine_id+"-"+item.code}><td>{machineName(item.machine_id)}</td><td><strong>{item.name}</strong><small className="table-sub">{item.code}</small></td><td><span className="category-tag">{item.category}</span></td><td>{n(item.last_counter)}</td><td>{item.note||"—"}</td><td><button className="table-action" onClick={()=>void editNote(item)}>Note</button><button className="table-action" onClick={()=>void resetItem(item)}>Reset</button></td></tr>)}</tbody></table></div>}<div className="table-footer">{showLogs?logs.length:filteredConsumables.length} records · Existing consumables database only; no schema changes</div></section></>}
+  {section==="Settings"&&<><section className="settings-grid"><div className="panel"><span className="eyebrow">APPEARANCE</span><h2>Interface settings</h2><label className="setting-row"><span>Theme</span><select value={theme} onChange={e=>setTheme(e.target.value)}><option value="dark">Dark</option><option value="light">Light</option></select></label><label className="setting-row"><span>Dashboard auto-refresh</span><select value={refreshSeconds} onChange={e=>setRefreshSeconds(Number(e.target.value))}><option value={15}>15 seconds</option><option value={30}>30 seconds</option><option value={60}>60 seconds</option><option value={120}>2 minutes</option><option value={300}>5 minutes</option></select></label><p className="muted-text">These display preferences are saved in this Windows user profile. SNMP polling remains independently fixed at 60 seconds.</p></div><div className="panel"><span className="eyebrow">ENGINE STATUS</span><h2>Rust application</h2><div className="setting-row"><span>Engine</span><strong>{engine?.engine??"—"}</strong></div><div className="setting-row"><span>Version</span><strong>{engine?.version??"—"}</strong></div><div className="setting-row"><span>SNMP monitoring</span><strong className={snmpState?.running?"green-text":"red-text"}>{snmpState?.running?"Running":"Stopped"}</strong></div><div className="setting-row"><span>SNMP printers</span><strong>{n(snmpState?.printer_count)}</strong></div><div className="setting-row"><span>Last SNMP cycle</span><strong>{snmpState?.last_cycle_at??"—"}</strong></div>{snmpState?.last_error&&<p className="error-text">{snmpState.last_error}</p>}</div></section><section className="panel"><span className="eyebrow">DATABASE LOCATIONS</span><h2>Existing SQLite files</h2><div className="path-row"><span>Primary database</span><strong className={db?.primary_exists?"green-text":"red-text"}>{db?.primary_exists?"Found":"Not found"}</strong><code>{db?.primary_path??"Resolving…"}</code></div><div className="path-row"><span>Consumables database</span><strong className={db?.consumables_exists?"green-text":"red-text"}>{db?.consumables_exists?"Found":"Not found"}</strong><code>{db?.consumables_path??"Resolving…"}</code></div><p className="muted-text">The Rust application reads and updates the existing databases. It does not create replacement databases or migrate their schemas automatically.</p><button className="secondary-button" onClick={()=>void refresh()}>Run connection check</button></section></>}
+  <footer className="page-footer"><span>Printer Manager Rust · v{engine?.version??"0.1.0"}</span><span>Last dashboard sync: {dashboard?.last_sync??"—"}</span></footer></main>
+ </div>;
 }
