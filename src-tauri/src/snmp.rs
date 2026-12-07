@@ -102,7 +102,7 @@ pub fn snmp_get_one(
     timeout_ms: u64,
     retries: u32,
 ) -> Option<String> {
-    let address = format!("{ip}:{DEFAULT_PORT}");
+    let address = if ip.contains(':') { format!("[{ip}]:{DEFAULT_PORT}") } else { format!("{ip}:{DEFAULT_PORT}") };
     let timeout = Duration::from_millis(timeout_ms.max(1));
     let parsed_oid = match parse_oid(oid) {
         Ok(oid) => oid,
