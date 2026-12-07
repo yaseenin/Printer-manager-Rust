@@ -218,7 +218,7 @@ pub fn reports(paths: &DatabasePaths) -> Result<Value, String> {
     let mut output = Vec::new();
     for machine in machines(&conn)? {
         let id = machine["id"].as_i64().unwrap_or_default();
-        for (day, prints) in daily_rows(&conn, id, 30)? {
+        for (day, prints) in daily_rows(&conn, id, 365)? {
             output.push(json!({
                 "machine_id": id,
                 "machine_name": machine["name"],
