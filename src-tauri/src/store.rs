@@ -235,7 +235,7 @@ pub fn analytics_daily(paths: &DatabasePaths, days: i64) -> Result<Value, String
     let start = (Local::now().date_naive() - Duration::days(days - 1)).format("%Y-%m-%d").to_string();
     let mut totals = std::collections::BTreeMap::<String, i64>::new();
     for machine in machines(&conn)? {
-        for (day, clicks) in daily_rows(&conn, machine["id"].as_i64().unwrap_or_default(), 30)? {
+        for (day, clicks) in daily_rows(&conn, machine["id"].as_i64().unwrap_or_default(), days)? {
             if day >= start { *totals.entry(day).or_default() += clicks; }
         }
     }
