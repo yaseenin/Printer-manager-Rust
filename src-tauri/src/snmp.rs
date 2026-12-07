@@ -305,7 +305,7 @@ fn decode_error_bits(value: &str) -> Vec<String> {
             (0x02, "Offline"),
             (0x01, "Service Needed"),
         ] {
-            if byte & mask != 0 {
+            if *byte & mask != 0 {
                 errors.push(message.to_string());
             }
         }
@@ -340,7 +340,7 @@ fn read_alerts(ip: &str, community: &str) -> (Vec<PrinterAlert>, Vec<String>) {
             3 => "Warning",
             4 => "Testing",
             5 => "Down",
-            _ => return (alerts, decoded_errors),
+            _ => "Unrecognized",
         };
         if matches!(value, 1 | 3 | 5) {
             alerts.push(PrinterAlert {
@@ -395,7 +395,8 @@ pub fn probe_printer(ip: &str) -> Result<PrinterSnmpInfo, String> {
     let trays = read_trays(ip, community);
     let (alerts, errors) = read_alerts(ip, community);
 
-    let snmp_reachable = total_impressions.is_some()
+    let snmp_reachable = snmp_get_one(ip, "1.3.6.1.2.1.1.1.0", community, 500, 0).is_some()
+        || total_impressions.is_some()
         || serial_number.is_some()
         || !toner.is_empty()
         || !trays.is_empty()
