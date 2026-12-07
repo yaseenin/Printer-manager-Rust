@@ -42,6 +42,40 @@ async fn ping_printer(ip: String) -> Result<ping::PingResult, String> {
         .map_err(|error| format!("Ping worker failed: {error}"))?
 }
 
+
+/// Check a batch of printer addresses concurrently, capped at ten active probes.
+/// The caller supplies the addresses, so this command does not depend on SQLite.
+#[tauri::command]
+async fn ping_printers(ips: Vec<String>) -> Vec<Result<ping::PingResult, String>> {
+    let mut workers = tokio::task::JoinSet::new();
+    let semaphore = std::sync::Arc::new(tokio::sync::Semaphore::new(10));
+
+    for ip in ips {
+        let semaphore = semaphore.clone();
+        workers.spawn(async move {
+            let permit = match semaphore.acquire_owned().await {
+                Ok(permit) => permit,
+                Err(error) => return Err(format!("Ping worker unavailable: {error}")),
+            };
+            tauri::async_runtime::spawn_blocking(move || {
+                let _permit = permit;
+                ping::check_printer(&ip)
+            })
+            .await
+            .map_err(|error| format!("Ping worker failed: {error}"))?
+        });
+    }
+
+    let mut results = Vec::new();
+    while let Some(result) = workers.join_next().await {
+        results.push(match result {
+            Ok(result) => result,
+            Err(error) => Err(format!("Ping task failed: {error}")),
+        });
+    }
+    results
+}
+
 /// Read printer counters, serial, toner, trays and status through SNMPv1.
 #[tauri::command]
 async fn snmp_probe_printer(ip: String) -> Result<snmp::PrinterSnmpInfo, String> {
@@ -76,6 +110,7 @@ pub fn run() {
             get_engine_status,
             inspect_sqlite_database,
             ping_printer,
+            ping_printers,
             snmp_probe_printer,
             snmp_get_value
         ])
