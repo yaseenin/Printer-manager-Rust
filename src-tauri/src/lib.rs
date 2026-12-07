@@ -184,6 +184,74 @@ async fn snmp_get_value(ip: String, oid: String) -> Option<String> {
     .flatten()
 }
 
+
+#[tauri::command]
+async fn get_dashboard_data(databases: tauri::State<'_, store::DatabasePaths>) -> Result<serde_json::Value, String> {
+    let paths = databases.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || store::dashboard(&paths)).await.map_err(|e| e.to_string())?
+}
+#[tauri::command]
+async fn get_machine_list(databases: tauri::State<'_, store::DatabasePaths>) -> Result<serde_json::Value, String> {
+    let paths = databases.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || store::machine_list(&paths)).await.map_err(|e| e.to_string())?
+}
+#[tauri::command]
+async fn get_reports_data(databases: tauri::State<'_, store::DatabasePaths>) -> Result<serde_json::Value, String> {
+    let paths = databases.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || store::reports(&paths)).await.map_err(|e| e.to_string())?
+}
+#[tauri::command]
+async fn get_analytics_daily(days: i64, databases: tauri::State<'_, store::DatabasePaths>) -> Result<serde_json::Value, String> {
+    if !(1..=365).contains(&days) { return Err("Analytics range must be between 1 and 365 days".into()); }
+    let paths = databases.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || store::analytics_daily(&paths, days)).await.map_err(|e| e.to_string())?
+}
+#[tauri::command]
+async fn get_analytics_heatmap(days: i64, databases: tauri::State<'_, store::DatabasePaths>) -> Result<serde_json::Value, String> {
+    if !(1..=365).contains(&days) { return Err("Heatmap range must be between 1 and 365 days".into()); }
+    let paths = databases.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || store::analytics_heatmap(&paths, days)).await.map_err(|e| e.to_string())?
+}
+#[tauri::command]
+async fn get_analytics_live(databases: tauri::State<'_, store::DatabasePaths>) -> Result<serde_json::Value, String> {
+    let paths = databases.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || store::analytics_live(&paths)).await.map_err(|e| e.to_string())?
+}
+#[tauri::command]
+async fn get_analytics_peak(databases: tauri::State<'_, store::DatabasePaths>) -> Result<serde_json::Value, String> {
+    let paths = databases.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || store::analytics_peak(&paths)).await.map_err(|e| e.to_string())?
+}
+#[tauri::command]
+async fn get_consumables_data(databases: tauri::State<'_, store::DatabasePaths>) -> Result<serde_json::Value, String> {
+    let path = databases.consumables.clone();
+    tauri::async_runtime::spawn_blocking(move || consumables::list(&path)).await.map_err(|e| e.to_string())?
+}
+#[tauri::command]
+async fn get_consumable_logs(databases: tauri::State<'_, store::DatabasePaths>) -> Result<serde_json::Value, String> {
+    let path = databases.consumables.clone();
+    tauri::async_runtime::spawn_blocking(move || consumables::logs(&path)).await.map_err(|e| e.to_string())?
+}
+#[tauri::command]
+async fn seed_machine_consumables(machine_id: i64, current_counter: i64, databases: tauri::State<'_, store::DatabasePaths>) -> Result<usize, String> {
+    let path = databases.consumables.clone();
+    tauri::async_runtime::spawn_blocking(move || consumables::seed(&path, machine_id, current_counter)).await.map_err(|e| e.to_string())?
+}
+#[tauri::command]
+async fn update_consumable_note(machine_id: i64, code: String, note: String, databases: tauri::State<'_, store::DatabasePaths>) -> Result<(), String> {
+    let path = databases.consumables.clone();
+    tauri::async_runtime::spawn_blocking(move || consumables::update_note(&path, machine_id, &code, &note)).await.map_err(|e| e.to_string())?
+}
+#[tauri::command]
+async fn reset_consumable(machine_id: i64, code: String, new_counter: i64, note: String, databases: tauri::State<'_, store::DatabasePaths>) -> Result<(), String> {
+    let path = databases.consumables.clone();
+    tauri::async_runtime::spawn_blocking(move || consumables::reset(&path, machine_id, &code, new_counter, &note)).await.map_err(|e| e.to_string())?
+}
+#[tauri::command]
+fn get_database_paths(databases: tauri::State<'_, store::DatabasePaths>) -> serde_json::Value {
+    store::database_status(databases.inner())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -283,6 +351,19 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             get_engine_status,
+            get_dashboard_data,
+            get_machine_list,
+            get_reports_data,
+            get_analytics_daily,
+            get_analytics_heatmap,
+            get_analytics_live,
+            get_analytics_peak,
+            get_consumables_data,
+            get_consumable_logs,
+            seed_machine_consumables,
+            update_consumable_note,
+            reset_consumable,
+            get_database_paths,
             inspect_sqlite_database,
             ping_printer,
             ping_printers,
