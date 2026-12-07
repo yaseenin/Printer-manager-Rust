@@ -1,4 +1,4 @@
-use chrono::{Duration, Local, NaiveDate, NaiveDateTime};
+use chrono::{Datelike, Duration, Local, NaiveDateTime, Timelike};
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -19,10 +19,14 @@ impl DatabasePaths {
 
         let primary_candidates = [
             current_dir.join("src-tauri/data/printshop.db"),
+            current_dir.join("src-tauri/data/printshop_v14.db"),
             current_dir.join("data/printshop.db"),
+            current_dir.join("data/printshop_v14.db"),
             current_dir.join("printshop.db"),
             executable_dir.join("data/printshop.db"),
+            executable_dir.join("data/printshop_v14.db"),
             executable_dir.join("printshop.db"),
+            executable_dir.join("printshop_v14.db"),
             app_data_dir.join("printshop.db"),
             current_dir.join("printshop_v14.db"),
         ];
@@ -277,8 +281,6 @@ pub fn analytics_peak(paths: &DatabasePaths) -> Result<Value, String> {
     })
 }
 
-use chrono::Timelike;
-use chrono::Datelike;
 
 pub fn database_status(paths: &DatabasePaths) -> Value {
     json!({
