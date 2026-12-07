@@ -1,4 +1,5 @@
 mod database;
+mod monitoring;
 mod ping;
 mod snmp;
 
@@ -106,13 +107,17 @@ pub fn run() {
         .try_init();
 
     tauri::Builder::default()
+        .manage(monitoring::MonitoringState::default())
         .invoke_handler(tauri::generate_handler![
             get_engine_status,
             inspect_sqlite_database,
             ping_printer,
             ping_printers,
             snmp_probe_printer,
-            snmp_get_value
+            snmp_get_value,
+            monitoring::start_monitoring,
+            monitoring::stop_monitoring,
+            monitoring::get_monitoring_status
         ])
         .run(tauri::generate_context!())
         .expect("failed to run Printer Manager");
