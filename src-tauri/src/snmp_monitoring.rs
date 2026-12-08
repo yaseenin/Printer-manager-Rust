@@ -4,7 +4,7 @@ use serde::Serialize;
 use std::{sync::{Arc, atomic::{AtomicU64, Ordering}}, time::Duration};
 use tokio::sync::{Mutex, RwLock, Semaphore};
 use tokio::task::{JoinHandle, JoinSet};
-use tokio::time::{interval, timeout};
+use tokio::time::timeout;
 
 const POLL_INTERVAL_SECONDS: u64 = 60;
 const MAX_CONCURRENT_SNMP: usize = 5;
