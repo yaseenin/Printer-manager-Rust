@@ -24,6 +24,7 @@ pub struct SnmpMonitoringSnapshot {
     pub interval_seconds: u64,
     pub printer_count: usize,
     pub last_cycle_at: Option<String>,
+    pub updated_at: Option<String>,
     pub last_error: Option<String>,
     pub printers: Vec<PrinterSnmpSnapshot>,
 }
@@ -40,7 +41,60 @@ impl Default for SnmpMonitoringState {
     }
 }
 
-async fn poll_cycle(paths: store::DatabasePaths) -> (Vec<PrinterSnmpSnapshot>, Vec<String>) {
+async fn publish_printer(
+    snapshot: &Arc<RwLock<SnmpMonitoringSnapshot>>,
+    printer: PrinterSnmpSnapshot,
+) {
+    let mut current = snapshot.write().await;
+    if let Some(existing) = current.printers.iter_mut().find(|item| item.machine_id == printer.machine_id) {
+        *existing = printer;
+    } else {
+        current.printers.push(printer);
+    }
+    current.updated_at = Some(Local::now().format("%Y-%m-%d %H:%M:%S%.3f").to_string());
+}
+
+async fn publish_counter(
+    snapshot: &Arc<RwLock<SnmpMonitoringSnapshot>>,
+    target: &store::ActivePrinter,
+    counter: u64,
+) {
+    let mut current = snapshot.write().await;
+    let mut info = current.printers.iter()
+        .find(|item| item.machine_id == target.id)
+        .and_then(|item| item.info.clone())
+        .unwrap_or_else(|| snmp::PrinterSnmpInfo {
+            ip: target.ip.clone(),
+            snmp_reachable: true,
+            total_impressions: None,
+            serial_number: None,
+            toner: std::collections::BTreeMap::new(),
+            trays: std::collections::BTreeMap::new(),
+            alerts: Vec::new(),
+            errors: Vec::new(),
+        });
+    info.ip = target.ip.clone();
+    info.snmp_reachable = true;
+    info.total_impressions = Some(counter);
+    let printer = PrinterSnmpSnapshot {
+        machine_id: target.id,
+        name: target.name.clone(),
+        info: Some(info),
+        error: None,
+        last_checked_at: Local::now().format("%Y-%m-%d %H:%M:%S").to_string(),
+    };
+    if let Some(existing) = current.printers.iter_mut().find(|item| item.machine_id == target.id) {
+        *existing = printer;
+    } else {
+        current.printers.push(printer);
+    }
+    current.updated_at = Some(Local::now().format("%Y-%m-%d %H:%M:%S%.3f").to_string());
+}
+
+async fn poll_cycle(
+    paths: store::DatabasePaths,
+    snapshot: Arc<RwLock<SnmpMonitoringSnapshot>>,
+) -> (Vec<PrinterSnmpSnapshot>, Vec<String>) {
     let targets = match tauri::async_runtime::spawn_blocking({
         let paths = paths.clone();
         move || store::active_printers(&paths)
@@ -54,18 +108,33 @@ async fn poll_cycle(paths: store::DatabasePaths) -> (Vec<PrinterSnmpSnapshot>, V
     let mut workers = JoinSet::new();
     for target in targets {
         let semaphore = semaphore.clone();
+        let snapshot = snapshot.clone();
         workers.spawn(async move {
             let permit = semaphore.acquire_owned().await.map_err(|error| error.to_string())?;
+            let _permit = permit;
             let ip = target.ip.clone();
-            let result = tauri::async_runtime::spawn_blocking(move || {
-                let _permit = permit;
-                match crate::ping::check_printer(&ip) {
-                    Ok(status) if status.online => snmp::probe_printer(&ip),
+            let counter_result = tauri::async_runtime::spawn_blocking({
+                let ip = ip.clone();
+                move || match crate::ping::check_printer(&ip) {
+                    Ok(status) if status.online => Ok(snmp::probe_and_read_counter(&ip)),
                     Ok(_) => Err("SNMP skipped: printer is offline according to ping".to_string()),
                     Err(error) => Err(format!("SNMP skipped: ping check failed: {error}")),
                 }
             }).await.map_err(|error| error.to_string())?;
-            Ok::<_, String>((target, result))
+
+            let info = match counter_result {
+                Ok(counter) => {
+                    if let Some(value) = counter {
+                        publish_counter(&snapshot, &target, value).await;
+                    }
+                    tauri::async_runtime::spawn_blocking({
+                        let ip = ip.clone();
+                        move || snmp::probe_printer_with_counter(&ip, counter)
+                    }).await.map_err(|error| error.to_string())
+                }
+                Err(error) => Err(error),
+            };
+            Ok::<_, String>((target, info))
         });
     }
 
@@ -85,15 +154,21 @@ async fn poll_cycle(paths: store::DatabasePaths) -> (Vec<PrinterSnmpSnapshot>, V
                         errors.push(format!("{}: {}", target.name, error));
                     }
                 }
-                printers.push(PrinterSnmpSnapshot {
+                let printer = PrinterSnmpSnapshot {
                     machine_id: target.id, name: target.name, info: Some(info), error: None,
                     last_checked_at: Local::now().format("%Y-%m-%d %H:%M:%S").to_string(),
-                });
+                };
+                publish_printer(&snapshot, printer.clone()).await;
+                printers.push(printer);
             }
-            Ok(Ok((target, Err(error)))) => printers.push(PrinterSnmpSnapshot {
-                machine_id: target.id, name: target.name, info: None, error: Some(error),
-                last_checked_at: Local::now().format("%Y-%m-%d %H:%M:%S").to_string(),
-            }),
+            Ok(Ok((target, Err(error)))) => {
+                let printer = PrinterSnmpSnapshot {
+                    machine_id: target.id, name: target.name, info: None, error: Some(error),
+                    last_checked_at: Local::now().format("%Y-%m-%d %H:%M:%S").to_string(),
+                };
+                publish_printer(&snapshot, printer.clone()).await;
+                printers.push(printer);
+            }
             Ok(Err(error)) => errors.push(format!("SNMP worker failed: {}", error)),
             Err(error) => errors.push(format!("SNMP task failed: {}", error)),
         }
@@ -114,11 +189,12 @@ pub async fn start(paths: store::DatabasePaths, state: &SnmpMonitoringState) -> 
     }
     *task_slot = Some(tokio::spawn(async move {
         loop {
-            let (printers, errors) = poll_cycle(paths.clone()).await;
+            let (printers, errors) = poll_cycle(paths.clone(), snapshot.clone()).await;
             let mut current = snapshot.write().await;
             current.printer_count = printers.len();
             current.printers = printers;
             current.last_cycle_at = Some(Local::now().format("%Y-%m-%d %H:%M:%S").to_string());
+            current.updated_at = Some(Local::now().format("%Y-%m-%d %H:%M:%S%.3f").to_string());
             current.last_error = if errors.is_empty() { None } else { Some(errors.join("; ")) };
             drop(current);
             tokio::time::sleep(Duration::from_secs(interval_seconds.load(Ordering::Relaxed))).await;
