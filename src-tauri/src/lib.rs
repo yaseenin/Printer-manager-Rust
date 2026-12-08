@@ -379,6 +379,29 @@ async fn reset_consumable(machine_id: i64, code: String, new_counter: i64, note:
     tauri::async_runtime::spawn_blocking(move || consumables::reset(&path, machine_id, &code, new_counter, &note)).await.map_err(|e| e.to_string())?
 }
 #[tauri::command]
+async fn record_consumable_action(
+    machine_id: i64,
+    code: String,
+    action: String,
+    note: String,
+    databases: tauri::State<'_, store::DatabasePaths>,
+) -> Result<i64, String> {
+    let paths = databases.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        consumables::record_action(
+            &paths.consumables,
+            &paths.primary,
+            machine_id,
+            &code,
+            &action,
+            &note,
+        )
+    })
+    .await
+    .map_err(|error| format!("Consumable action worker failed: {error}"))?
+}
+
+#[tauri::command]
 async fn run_database_write_test(
     databases: tauri::State<'_, store::DatabasePaths>,
 ) -> Result<serde_json::Value, String> {
@@ -616,6 +639,7 @@ pub fn run() {
             seed_machine_consumables,
             update_consumable_note,
             reset_consumable,
+            record_consumable_action,
             get_database_paths,
             run_database_write_test,
             create_database_backup,
