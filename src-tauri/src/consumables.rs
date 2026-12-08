@@ -65,6 +65,39 @@ pub fn reset(path:&Path,machine_id:i64,code:&str,new_counter:i64,note:&str)->Res
  tx.execute("INSERT INTO consumable_logs(machine_id,code,name,old_counter,new_counter,yield_used,note,ts) VALUES(?1,?2,?3,?4,?5,?6,?7,datetime('now','localtime'))",params![machine_id,code,name,old,new_counter,(new_counter-old).max(0),note]).map_err(|e|e.to_string())?;
  tx.commit().map_err(|e|e.to_string())?; Ok(())
 }
+pub fn record_action(path:&Path,primary_path:&Path,machine_id:i64,code:&str,action:&str,note:&str)->Result<i64,String>{
+ if action!="Replaced"&&action!="Serviced" { return Err("Consumable action must be Replaced or Serviced".into()); }
+ let primary=Connection::open_with_flags(primary_path,OpenFlags::SQLITE_OPEN_READ_ONLY|OpenFlags::SQLITE_OPEN_NO_MUTEX)
+  .map_err(|e|format!("Could not open primary printer database: {e}"))?;
+ let saved_counter:Option<Option<i64>>=primary.query_row(
+  "SELECT total_impressions FROM machine_counters WHERE machine_id=?1 ORDER BY id DESC LIMIT 1",
+  [machine_id],
+  |row|row.get(0)
+ ).optional().map_err(|e|format!("Could not read the latest saved printer counter: {e}"))?;
+ let current_counter=saved_counter.flatten().ok_or_else(||"No valid saved printer counter is available for this printer. No consumable changes were made.".to_string())?;
+ if current_counter<0 { return Err("The latest saved printer counter is invalid. No consumable changes were made.".into()); }
+ let mut conn=open_existing(path)?;
+ require_table(&conn,"consumables")?;
+ require_table(&conn,"consumable_logs")?;
+ let tx=conn.transaction().map_err(|e|e.to_string())?;
+ let row:Option<(i64,String)>=tx.query_row(
+  "SELECT last_counter,name FROM consumables WHERE machine_id=?1 AND code=?2",
+  params![machine_id,code],
+  |r|Ok((r.get(0)?,r.get(1)?))
+ ).optional().map_err(|e|e.to_string())?;
+ let (old,name)=row.ok_or_else(||"Consumable record not found".to_string())?;
+ tx.execute(
+  "UPDATE consumables SET last_counter=?1,note=?2 WHERE machine_id=?3 AND code=?4",
+  params![current_counter,note,machine_id,code]
+ ).map_err(|e|e.to_string())?;
+ let log_note=if note.trim().is_empty(){action.to_string()}else{format!("{action}: {}",note.trim())};
+ tx.execute(
+  "INSERT INTO consumable_logs(machine_id,code,name,old_counter,new_counter,yield_used,note,ts) VALUES(?1,?2,?3,?4,?5,?6,?7,datetime('now','localtime'))",
+  params![machine_id,code,name,old,current_counter,(current_counter-old).max(0),log_note]
+ ).map_err(|e|e.to_string())?;
+ tx.commit().map_err(|e|e.to_string())?;
+ Ok(current_counter)
+}
 pub fn logs(path:&Path)->Result<Value,String>{
  let conn=open_existing(path)?; require_table(&conn,"consumable_logs")?;
  let mut stmt=conn.prepare("SELECT ts,machine_id,code,name,old_counter,new_counter,yield_used,note FROM consumable_logs ORDER BY id DESC").map_err(|e|e.to_string())?;
