@@ -18,6 +18,8 @@ impl DatabasePaths {
             .unwrap_or_else(|| current_dir.clone());
 
         let primary_candidates = [
+            current_dir.join("../data/printshop.db"),
+            current_dir.join("../data/printshop_v14.db"),
             current_dir.join("src-tauri/data/printshop.db"),
             current_dir.join("src-tauri/data/printshop_v14.db"),
             current_dir.join("data/printshop.db"),
@@ -31,6 +33,7 @@ impl DatabasePaths {
             current_dir.join("printshop_v14.db"),
         ];
         let consumables_candidates = [
+            current_dir.join("../data/consumables.db"),
             current_dir.join("src-tauri/data/consumables.db"),
             current_dir.join("data/consumables.db"),
             current_dir.join("consumables.db"),
