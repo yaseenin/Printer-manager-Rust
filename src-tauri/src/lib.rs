@@ -336,6 +336,18 @@ async fn get_analytics_live(
     tauri::async_runtime::spawn_blocking(move || store::analytics_live(&paths, app_started_at)).await.map_err(|e| e.to_string())?
 }
 #[tauri::command]
+async fn get_analytics_live_detail(
+    databases: tauri::State<'_, store::DatabasePaths>,
+    analytics_state: tauri::State<'_, analytics_recorder::AnalyticsRecorderState>,
+) -> Result<serde_json::Value, String> {
+    let paths = databases.inner().clone();
+    let app_started_at = analytics_state.started_at();
+    tauri::async_runtime::spawn_blocking(move || {
+        store::analytics_live_detail(&paths, app_started_at)
+    }).await.map_err(|error| format!("Live analytics worker failed: {error}"))?
+}
+
+#[tauri::command]
 async fn get_analytics_peak(databases: tauri::State<'_, store::DatabasePaths>) -> Result<serde_json::Value, String> {
     let paths = databases.inner().clone();
     tauri::async_runtime::spawn_blocking(move || store::analytics_peak(&paths)).await.map_err(|e| e.to_string())?
@@ -504,6 +516,7 @@ pub fn run() {
             get_analytics_daily,
             get_analytics_heatmap,
             get_analytics_live,
+            get_analytics_live_detail,
             get_analytics_peak,
             get_consumables_data,
             get_consumable_logs,
