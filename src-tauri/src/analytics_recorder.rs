@@ -91,7 +91,9 @@ fn open_database(path: &Path) -> Result<Connection, String> {
         path,
         OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
     ).map_err(|error| format!("Could not open primary database for analytics recording: {error}"))?;
-    conn.busy_timeout(Duration::from_millis(1250)).map_err(|error| error.to_string())?;
+    conn.busy_timeout(Duration::from_secs(5)).map_err(|error| error.to_string())?;
+    conn.execute_batch("PRAGMA synchronous=FULL;")
+        .map_err(|error| format!("Could not enable full analytics database write durability: {error}"))?;
     Ok(conn)
 }
 
