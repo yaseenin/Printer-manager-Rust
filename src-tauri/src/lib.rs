@@ -278,9 +278,13 @@ async fn get_analytics_heatmap(days: i64, databases: tauri::State<'_, store::Dat
     tauri::async_runtime::spawn_blocking(move || store::analytics_heatmap(&paths, days)).await.map_err(|e| e.to_string())?
 }
 #[tauri::command]
-async fn get_analytics_live(databases: tauri::State<'_, store::DatabasePaths>) -> Result<serde_json::Value, String> {
+async fn get_analytics_live(
+    databases: tauri::State<'_, store::DatabasePaths>,
+    analytics_state: tauri::State<'_, analytics_recorder::AnalyticsRecorderState>,
+) -> Result<serde_json::Value, String> {
     let paths = databases.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || store::analytics_live(&paths)).await.map_err(|e| e.to_string())?
+    let app_started_at = analytics_state.started_at();
+    tauri::async_runtime::spawn_blocking(move || store::analytics_live(&paths, app_started_at)).await.map_err(|e| e.to_string())?
 }
 #[tauri::command]
 async fn get_analytics_peak(databases: tauri::State<'_, store::DatabasePaths>) -> Result<serde_json::Value, String> {
