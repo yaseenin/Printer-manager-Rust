@@ -1,4 +1,5 @@
 mod api;
+mod analytics_recorder;
 mod database;
 mod consumables;
 mod monitoring;
@@ -257,6 +258,7 @@ pub fn run() {
     tauri::Builder::default()
         .manage(monitoring::MonitoringState::default())
         .manage(snmp_monitoring::SnmpMonitoringState::default())
+        .manage(analytics_recorder::AnalyticsRecorderState::default())
         .setup(|app| {
             let log_dir = app.path().app_log_dir()?;
             std::fs::create_dir_all(&log_dir)?;
@@ -293,6 +295,10 @@ pub fn run() {
 
             let snmp_state = app.state::<snmp_monitoring::SnmpMonitoringState>();
             tauri::async_runtime::block_on(snmp_monitoring::start(database_paths.clone(), snmp_state.inner()))
+                .map_err(std::io::Error::other)?;
+
+            let analytics_state = app.state::<analytics_recorder::AnalyticsRecorderState>();
+            tauri::async_runtime::block_on(analytics_recorder::start(database_paths.clone(), analytics_state.inner()))
                 .map_err(std::io::Error::other)?;
 
             let api_server = tauri::async_runtime::block_on(api::start(database_paths))
@@ -393,6 +399,10 @@ pub fn run() {
                 let snmp_state = app_handle.state::<snmp_monitoring::SnmpMonitoringState>();
                 if let Err(error) = tauri::async_runtime::block_on(snmp_monitoring::stop(snmp_state.inner())) {
                     tracing::error!("SNMP monitoring shutdown failed: {error}");
+                }
+                let analytics_state = app_handle.state::<analytics_recorder::AnalyticsRecorderState>();
+                if let Err(error) = tauri::async_runtime::block_on(analytics_recorder::stop(analytics_state.inner())) {
+                    tracing::error!("Analytics recorder shutdown failed: {error}");
                 }
                 let api_server = app_handle.state::<api::ApiServerHandle>();
                 if let Err(error) = tauri::async_runtime::block_on(api::stop(&api_server)) {
