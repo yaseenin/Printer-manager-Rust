@@ -258,3 +258,9 @@ tr:hover td { background:#17243a; }
 :root[data-theme="light"] .printer-detail-modal { background:#fff; color:#263247; border-color:#d4ddea; }
 :root[data-theme="light"] .printer-detail-modal .panel-heading h2 { color:#172033; }
 @media(max-width:650px){.modal-backdrop{padding:10px}.printer-detail-modal{padding:16px}}
+
+
+.paper-alert-banner { display:grid; gap:6px; margin:0 0 16px; padding:12px 14px; border:1px solid #a65c24; border-radius:9px; background:#382718; color:#ffd7a3; font-size:11px; }
+.paper-alert-banner strong { color:#ffbd70; }
+.paper-alert-banner button { justify-self:end; border:0; background:transparent; color:#ffd7a3; cursor:pointer; font:inherit; text-decoration:underline; }
+:root[data-theme="light"] .paper-alert-banner { background:#fff5e8; color:#8a4b13; border-color:#e7b77f; }
