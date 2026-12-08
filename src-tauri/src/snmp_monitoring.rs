@@ -2,9 +2,8 @@ use crate::{snmp, store};
 use chrono::Local;
 use serde::Serialize;
 use std::{sync::Arc, time::Duration};
-use tauri::async_runtime::JoinHandle;
 use tokio::sync::{Mutex, RwLock, Semaphore};
-use tokio::task::JoinSet;
+use tokio::task::{JoinHandle, JoinSet};
 use tokio::time::{interval, timeout};
 
 const POLL_INTERVAL_SECONDS: u64 = 60;
@@ -107,7 +106,7 @@ pub async fn start(paths: store::DatabasePaths, state: &SnmpMonitoringState) -> 
         current.interval_seconds = POLL_INTERVAL_SECONDS;
         current.last_error = None;
     }
-    *task_slot = Some(tauri::async_runtime::spawn(async move {
+    *task_slot = Some(tokio::spawn(async move {
         let mut ticker = interval(Duration::from_secs(POLL_INTERVAL_SECONDS));
         loop {
             ticker.tick().await;
@@ -133,6 +132,6 @@ pub async fn stop(state: &SnmpMonitoringState) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub async fn get_snmp_monitoring_status(state: tauri::State<'_, SnmpMonitoringState>) -> SnmpMonitoringSnapshot {
-    state.snapshot.read().await.clone()
+pub async fn get_snmp_monitoring_status(state: tauri::State<'_, SnmpMonitoringState>) -> Result<SnmpMonitoringSnapshot, String> {
+    Ok(state.snapshot.read().await.clone())
 }
