@@ -1,0 +1,238 @@
+use crate::{ping, snmp, store};
+use chrono::{Local, NaiveDateTime};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
+use std::{path::Path, sync::Arc, time::Duration};
+use tokio::{sync::Mutex, task::JoinHandle, time::{interval, timeout}};
+
+const POLL_SECONDS: u64 = 60;
+const LOCK_RETRIES: usize = 5;
+
+pub struct AnalyticsRecorderState {
+    task: Mutex<Option<JoinHandle<()>>>,
+}
+
+impl Default for AnalyticsRecorderState {
+    fn default() -> Self { Self { task: Mutex::new(None) } }
+}
+
+fn open_database(path: &Path) -> Result<Connection, String> {
+    if !path.is_file() {
+        return Err(format!("Primary database file not found: {}", path.display()));
+    }
+    let conn = Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    ).map_err(|error| format!("Could not open primary database for analytics recording: {error}"))?;
+    conn.busy_timeout(Duration::from_millis(1250)).map_err(|error| error.to_string())?;
+    Ok(conn)
+}
+
+fn require_table(conn: &Connection, table: &str) -> Result<(), String> {
+    let exists: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name=?1)",
+        [table],
+        |row| row.get(0),
+    ).map_err(|error| error.to_string())?;
+    if !exists {
+        return Err(format!("Required analytics table '{table}' is missing. No database schema changes were made."));
+    }
+    Ok(())
+}
+
+fn validate_schema(conn: &Connection) -> Result<(), String> {
+    for table in ["machines", "machine_counters", "analytics_30min", "analytics_baseline"] {
+        require_table(conn, table)?;
+    }
+    for (table, column) in [
+        ("machines", "id"), ("machines", "ip"), ("machines", "active"),
+        ("machine_counters", "id"), ("machine_counters", "machine_id"),
+        ("machine_counters", "timestamp"), ("machine_counters", "total_impressions"),
+        ("analytics_30min", "machine_id"), ("analytics_30min", "ts"), ("analytics_30min", "clicks"),
+        ("analytics_baseline", "machine_id"), ("analytics_baseline", "last_total"), ("analytics_baseline", "last_ts"),
+    ] {
+        let mut stmt = conn.prepare(&format!("PRAGMA table_info(\"{}\")", table))
+            .map_err(|error| error.to_string())?;
+        let columns = stmt.query_map([], |row| row.get::<_, String>(1))
+            .map_err(|error| error.to_string())?;
+        let mut found = false;
+        for name in columns {
+            if name.map_err(|error| error.to_string())? == column { found = true; break; }
+        }
+        if !found { return Err(format!("Required column '{table}.{column}' is missing. No schema changes were made.")); }
+    }
+    Ok(())
+}
+
+fn rounded_slot(now: NaiveDateTime) -> NaiveDateTime {
+    now.with_minute(if now.minute() < 30 { 0 } else { 30 })
+        .and_then(|value| value.with_second(0))
+        .and_then(|value| value.with_nanosecond(0))
+        .unwrap_or(now)
+}
+
+use chrono::Timelike;
+
+fn get_baseline(conn: &Connection, machine_id: i64) -> Result<Option<i64>, String> {
+    conn.query_row(
+        "SELECT last_total FROM analytics_baseline WHERE machine_id=?1",
+        [machine_id],
+        |row| row.get(0),
+    ).optional().map_err(|error| error.to_string())
+}
+
+fn set_baseline(conn: &Connection, machine_id: i64, total: i64, slot: NaiveDateTime) -> Result<(), String> {
+    let timestamp = slot.format("%Y-%m-%d %H:%M:%S").to_string();
+    let sql = "INSERT OR REPLACE INTO analytics_baseline (machine_id,last_total,last_ts) VALUES (?1,?2,?3)";
+    for attempt in 0..LOCK_RETRIES {
+        match conn.execute(sql, params![machine_id, total, timestamp]) {
+            Ok(_) => return Ok(()),
+            Err(error) if error.to_string().to_lowercase().contains("locked") && attempt + 1 < LOCK_RETRIES => {
+                std::thread::sleep(Duration::from_millis(250));
+            }
+            Err(error) => return Err(error.to_string()),
+        }
+    }
+    Err("Could not update analytics baseline after database lock retries".into())
+}
+
+fn add_slot(conn: &Connection, machine_id: i64, slot: NaiveDateTime, clicks: i64) -> Result<(), String> {
+    if clicks <= 0 { return Ok(()); }
+    let timestamp = slot.format("%Y-%m-%d %H:%M:%S").to_string();
+    for attempt in 0..LOCK_RETRIES {
+        let result = conn.execute(
+            "INSERT INTO analytics_30min (machine_id,ts,clicks) VALUES (?1,?2,?3)",
+            params![machine_id, timestamp, clicks],
+        );
+        match result {
+            Ok(_) => return Ok(()),
+            Err(error) if error.sqlite_error_code() == Some(rusqlite::ErrorCode::ConstraintViolation) => {
+                conn.execute(
+                    "UPDATE analytics_30min SET clicks=clicks+?1 WHERE machine_id=?2 AND ts=?3",
+                    params![clicks, machine_id, timestamp],
+                ).map_err(|update_error| update_error.to_string())?;
+                return Ok(());
+            }
+            Err(error) if error.to_string().to_lowercase().contains("locked") && attempt + 1 < LOCK_RETRIES => {
+                std::thread::sleep(Duration::from_millis(250));
+            }
+            Err(error) => return Err(error.to_string()),
+        }
+    }
+    Err("Could not update analytics slot after database lock retries".into())
+}
+
+fn insert_counter(conn: &Connection, machine_id: i64, total: i64, now: NaiveDateTime) -> Result<(), String> {
+    let timestamp = now.format("%Y-%m-%d %H:%M:%S").to_string();
+    for attempt in 0..LOCK_RETRIES {
+        match conn.execute(
+            "INSERT INTO machine_counters (machine_id,total_impressions,timestamp) VALUES (?1,?2,?3)",
+            params![machine_id, total, timestamp],
+        ) {
+            Ok(_) => return Ok(()),
+            Err(error) if error.to_string().to_lowercase().contains("locked") && attempt + 1 < LOCK_RETRIES => {
+                std::thread::sleep(Duration::from_millis(250));
+            }
+            Err(error) => return Err(error.to_string()),
+        }
+    }
+    Err("Could not insert printer counter after database lock retries".into())
+}
+
+fn recover_baseline(conn: &Connection, machine_id: i64, now: NaiveDateTime) -> Result<Option<i64>, String> {
+    let mut stmt = conn.prepare(
+        "SELECT total_impressions,timestamp FROM machine_counters WHERE machine_id=?1 ORDER BY id DESC LIMIT 5"
+    ).map_err(|error| error.to_string())?;
+    let rows = stmt.query_map([machine_id], |row| {
+        Ok((row.get::<_, Option<i64>>(0)?, row.get::<_, String>(1)?))
+    }).map_err(|error| error.to_string())?;
+    let cutoff = now - chrono::Duration::minutes(2);
+    for row in rows {
+        let (total, timestamp) = row.map_err(|error| error.to_string())?;
+        if let (Some(total), Ok(parsed)) = (total, NaiveDateTime::parse_from_str(&timestamp, "%Y-%m-%d %H:%M:%S")) {
+            if parsed < cutoff { return Ok(Some(total)); }
+        }
+    }
+    Ok(None)
+}
+
+fn record_machine(conn: &Connection, machine: &store::ActivePrinter, slot: NaiveDateTime) -> Result<(), String> {
+    if machine.ip.trim().is_empty() { return Ok(()); }
+    match ping::check_printer(&machine.ip) {
+        Ok(result) if result.online => {}
+        Ok(_) => return Ok(()),
+        Err(error) => {
+            tracing::debug!("Analytics ping failed for {} ({}): {}", machine.name, machine.ip, error);
+            return Ok(());
+        }
+    }
+
+    let Some(counter) = snmp::probe_and_read_counter(&machine.ip) else {
+        tracing::warn!("Analytics SNMP counter read failed for {} ({})", machine.name, machine.ip);
+        return Ok(());
+    };
+    let current = i64::try_from(counter).map_err(|_| format!("Counter value exceeds SQLite integer range for machine {}", machine.id))?;
+    let now = Local::now().naive_local();
+
+    insert_counter(conn, machine.id, current, now)?;
+    let mut last_total = get_baseline(conn, machine.id)?;
+    if last_total.is_none() {
+        last_total = recover_baseline(conn, machine.id, now)?;
+        if last_total.is_none() {
+            set_baseline(conn, machine.id, current, slot)?;
+            return Ok(());
+        }
+    }
+
+    let delta = current - last_total.unwrap_or(current);
+    if delta < 0 {
+        tracing::warn!("Counter reset detected for machine {}; new baseline set to {}", machine.id, current);
+        set_baseline(conn, machine.id, current, slot)?;
+        return Ok(());
+    }
+    if delta > 0 { add_slot(conn, machine.id, slot, delta)?; }
+    set_baseline(conn, machine.id, current, slot)?;
+    Ok(())
+}
+
+fn record_cycle(paths: &store::DatabasePaths) -> Result<(), String> {
+    let conn = open_database(&paths.primary)?;
+    validate_schema(&conn)?;
+    let machines = store::active_printers(paths)?;
+    let now = Local::now().naive_local();
+    let slot = rounded_slot(now);
+    for machine in &machines {
+        std::thread::sleep(Duration::from_millis(500));
+        if let Err(error) = record_machine(&conn, machine, slot) {
+            tracing::error!("Analytics recording failed for machine {} ({}): {}", machine.id, machine.name, error);
+        }
+    }
+    Ok(())
+}
+
+pub async fn start(paths: store::DatabasePaths, state: &AnalyticsRecorderState) -> Result<(), String> {
+    let mut task = state.task.lock().await;
+    if task.as_ref().is_some_and(|running| !running.is_finished()) { return Ok(()); }
+    let paths = Arc::new(paths);
+    *task = Some(tokio::spawn(async move {
+        let mut ticker = interval(Duration::from_secs(POLL_SECONDS));
+        loop {
+            ticker.tick().await;
+            let paths = paths.clone();
+            match tokio::task::spawn_blocking(move || record_cycle(&paths)).await {
+                Ok(Ok(())) => {}
+                Ok(Err(error)) => tracing::error!("Analytics recorder cycle failed: {error}"),
+                Err(error) => tracing::error!("Analytics recorder worker failed: {error}"),
+            }
+        }
+    }));
+    Ok(())
+}
+
+pub async fn stop(state: &AnalyticsRecorderState) -> Result<(), String> {
+    if let Some(task) = state.task.lock().await.take() {
+        task.abort();
+        timeout(Duration::from_secs(10), async { let _ = task.await; })
+            .await.map_err(|_| "Analytics recorder did not stop within 10 seconds".to_string())?;
+    }
+    Ok(())
+}
