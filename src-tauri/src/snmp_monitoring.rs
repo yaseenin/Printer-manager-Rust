@@ -190,17 +190,59 @@ async fn poll_cycle(
         }
     }
 
-    // PHASE 3 - Read serial, toner, trays and printer alerts separately from counters.
+    // PHASE 3 - Read and save serial numbers independently from other printer details.
+    let mut serial_workers = JoinSet::new();
+    for target in online_targets.iter().cloned() {
+        let semaphore = semaphore.clone();
+        serial_workers.spawn(async move {
+            let permit = semaphore.acquire_owned().await.map_err(|error| error.to_string())?;
+            let _permit = permit;
+            let ip = target.ip.clone();
+            let serial = tauri::async_runtime::spawn_blocking(move || {
+                snmp::probe_serial_number(&ip)
+            }).await.map_err(|error| error.to_string())?;
+            Ok::<_, String>((target, serial))
+        });
+    }
+
+    let mut serials = std::collections::HashMap::<i64, Option<String>>::new();
+    while let Some(result) = serial_workers.join_next().await {
+        match result {
+            Ok(Ok((target, Ok(serial)))) => {
+                if let Some(value) = serial.as_deref() {
+                    let paths = paths.clone();
+                    let ip = target.ip.clone();
+                    let machine_id = target.id;
+                    let value = value.to_string();
+                    if let Err(error) = tauri::async_runtime::spawn_blocking(move || {
+                        store::save_detected_serial(&paths, machine_id, &ip, &value)
+                    }).await.map_err(|error| error.to_string()).and_then(|result| result) {
+                        errors.push(format!("{}: {}", target.name, error));
+                    }
+                }
+                serials.insert(target.id, serial);
+            }
+            Ok(Ok((target, Err(error)))) => {
+                errors.push(format!("{}: serial read failed: {}", target.name, error));
+                serials.insert(target.id, None);
+            }
+            Ok(Err(error)) => errors.push(format!("Serial worker failed: {error}")),
+            Err(error) => errors.push(format!("Serial task failed: {error}")),
+        }
+    }
+
+    // PHASE 3.5 - Read toner, trays and printer alerts after counter and serial collection.
     let mut detail_workers = JoinSet::new();
     for target in online_targets {
         let semaphore = semaphore.clone();
         let counter = counters.get(&target.id).copied().flatten();
+        let serial = serials.get(&target.id).cloned().flatten();
         detail_workers.spawn(async move {
             let permit = semaphore.acquire_owned().await.map_err(|error| error.to_string())?;
             let _permit = permit;
             let ip = target.ip.clone();
             let info = tauri::async_runtime::spawn_blocking(move || {
-                snmp::probe_printer_with_counter(&ip, counter)
+                snmp::probe_printer_details_with_serial(&ip, counter, serial)
             }).await.map_err(|error| error.to_string())?;
             Ok::<_, String>((target, info))
         });
@@ -209,17 +251,6 @@ async fn poll_cycle(
     while let Some(result) = detail_workers.join_next().await {
         match result {
             Ok(Ok((target, Ok(info)))) => {
-                if let Some(serial) = info.serial_number.as_deref() {
-                    let paths = paths.clone();
-                    let ip = target.ip.clone();
-                    let machine_id = target.id;
-                    let serial = serial.to_string();
-                    if let Err(error) = tauri::async_runtime::spawn_blocking(move || {
-                        store::save_detected_serial(&paths, machine_id, &ip, &serial)
-                    }).await.map_err(|error| error.to_string()).and_then(|result| result) {
-                        errors.push(format!("{}: {}", target.name, error));
-                    }
-                }
                 let printer = PrinterSnmpSnapshot {
                     machine_id: target.id,
                     name: target.name,
