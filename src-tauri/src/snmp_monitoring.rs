@@ -58,7 +58,11 @@ async fn poll_cycle(paths: store::DatabasePaths) -> (Vec<PrinterSnmpSnapshot>, V
             let ip = target.ip.clone();
             let result = tauri::async_runtime::spawn_blocking(move || {
                 let _permit = permit;
-                snmp::probe_printer(&ip)
+                match crate::ping::check_printer(&ip) {
+                    Ok(status) if status.online => snmp::probe_printer(&ip),
+                    Ok(_) => Err("SNMP skipped: printer is offline according to ping".to_string()),
+                    Err(error) => Err(format!("SNMP skipped: ping check failed: {error}")),
+                }
             }).await.map_err(|error| error.to_string())?;
             Ok::<_, String>((target, result))
         });
