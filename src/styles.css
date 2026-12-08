@@ -375,3 +375,6 @@ tr:hover td { background:#17243a; }
 :root[data-theme="light"] .live-machine-grid>div { background:#f7f9fc; border-color:#dce3ee; }
 :root[data-theme="light"] .live-machine-grid>div strong,:root[data-theme="light"] .live-machine-summary strong { color:#263247; }
 @media(max-width:620px){.live-today-actions{width:100%;align-items:stretch}.live-today-actions .analytics-machine-filter{flex:1}.live-today-actions button{width:100%}.live-machine-summary b{margin-left:0}}
+
+.analytics-insight-list { display:grid; gap:7px; margin:12px 0 0; padding-left:18px; color:var(--muted,#8fa0b8); font-size:11px; line-height:1.5; }
+:root[data-theme="light"] .analytics-insight-list { color:#526176; }
