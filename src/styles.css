@@ -472,7 +472,7 @@ tr:hover td { background:#17243a; }
   font-weight: 650;
   overflow-wrap: anywhere;
 }
-.printer-detail-modal > .detail-row:nth-of-type(3) strong { color: #78b5ff; font-size: 19px; }
+.printer-detail-modal > .detail-row:nth-of-type(4) strong { color: #78b5ff; font-size: 19px; }
 .printer-detail-modal > .detail-section {
   margin-top: 14px;
   padding: 15px 16px;
