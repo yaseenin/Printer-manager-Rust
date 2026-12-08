@@ -936,3 +936,45 @@ tr:hover td { background: var(--accent-wash); }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; animation-duration: .01ms !important; }
 }
+
+/* Theme parity: native controls and remaining workspace-specific surfaces. */
+:root { color-scheme: dark; }
+:root[data-theme="light"] { color-scheme: light; }
+
+.alert-settings-menu summary {
+  border-color: var(--border-strong);
+  background: var(--surface-raised);
+  color: var(--text);
+}
+.alert-settings-menu[open] summary { border-color: var(--accent); }
+.alert-settings-popup {
+  border-color: var(--border-strong);
+  background: var(--surface);
+  color: var(--text);
+}
+.alert-settings-popup .paper-printer-settings { border-color: var(--border); }
+.printer-edit-form {
+  border-color: var(--border);
+  background: var(--surface-soft);
+  color: var(--text);
+}
+.printer-edit-form input {
+  border-color: var(--border-strong);
+  background: var(--surface-raised);
+  color: var(--text);
+}
+.detail-printer-icon {
+  border-color: var(--border);
+  background: var(--surface-soft);
+  color: var(--muted-strong);
+}
+.printer-detail-modal > .detail-row:nth-of-type(4) strong {
+  color: var(--accent-strong);
+}
+:root[data-theme="light"] .printer-detail-modal .printer-edit-form {
+  border-color: var(--border);
+  background: var(--surface-soft);
+}
+:root[data-theme="light"] .printer-detail-modal > .detail-row:nth-of-type(4) strong {
+  color: var(--accent-strong);
+}
