@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 
 type Section = "Overview" | "Printers" | "Analytics" | "Reports" | "Consumables" | "Settings";
 type Toner = { level: number; status: string };
@@ -155,6 +156,7 @@ export default function App() {
   }
  },[range,dashboardDays]);
  useEffect(()=>{void refresh();},[refresh]);
+ useEffect(()=>{let unlisten:(()=>void)|undefined;void listen("tray-refresh",()=>{void refresh();}).then(fn=>{unlisten=fn;});return()=>{unlisten?.();};},[refresh]);
  useEffect(()=>{let cancelled=false;const loadBackupData=async()=>{try{const [status,result]=await Promise.all([invoke<NonNullable<typeof backupStatus>>("get_database_backup_status"),invoke<{backups:{id:string;created_at:string;primary_bytes:number;consumables_bytes:number}[]}>("get_database_backups")]);if(!cancelled){setBackupStatus(status);setBackupSets(result.backups);setRestoreBackupId(current=>current||result.backups[0]?.id||"");}}catch(e){if(!cancelled)setError(String(e));}};void loadBackupData();const timer=window.setInterval(()=>void loadBackupData(),30000);return()=>{cancelled=true;window.clearInterval(timer);};},[]);
  useEffect(()=>{
   if(section!=="Analytics")return;
