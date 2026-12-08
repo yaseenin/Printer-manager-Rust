@@ -29,6 +29,8 @@
     "targets": "all",
     "category": "Utility",
     "shortDescription": "Local printer fleet management",
-    "icon": []
+    "icon": [
+      "icons/icon.ico"
+    ]
   }
 }
