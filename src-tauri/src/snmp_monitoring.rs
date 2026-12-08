@@ -105,42 +105,108 @@ async fn poll_cycle(
     };
 
     let semaphore = Arc::new(Semaphore::new(MAX_CONCURRENT_SNMP));
-    let mut workers = JoinSet::new();
+    let mut errors = Vec::new();
+    let mut printers = Vec::new();
+
+    // PHASE 1 - Ping every configured printer before starting SNMP work.
+    let mut ping_workers = JoinSet::new();
     for target in targets {
         let semaphore = semaphore.clone();
-        let snapshot = snapshot.clone();
-        workers.spawn(async move {
+        ping_workers.spawn(async move {
             let permit = semaphore.acquire_owned().await.map_err(|error| error.to_string())?;
             let _permit = permit;
             let ip = target.ip.clone();
-            let counter_result = tauri::async_runtime::spawn_blocking({
-                let ip = ip.clone();
-                move || match crate::ping::check_printer(&ip) {
-                    Ok(status) if status.online => Ok(snmp::probe_and_read_counter(&ip)),
-                    Ok(_) => Err("SNMP skipped: printer is offline according to ping".to_string()),
-                    Err(error) => Err(format!("SNMP skipped: ping check failed: {error}")),
-                }
+            let result = tauri::async_runtime::spawn_blocking(move || {
+                crate::ping::check_printer(&ip).map(|status| status.online)
             }).await.map_err(|error| error.to_string())?;
+            Ok::<_, String>((target, result))
+        });
+    }
 
-            let info = match counter_result {
-                Ok(counter) => {
-                    if let Some(value) = counter {
-                        publish_counter(&snapshot, &target, value).await;
+    let mut online_targets = Vec::new();
+    while let Some(result) = ping_workers.join_next().await {
+        match result {
+            Ok(Ok((target, Ok(true)))) => online_targets.push(target),
+            Ok(Ok((target, Ok(false)))) => {
+                let printer = PrinterSnmpSnapshot {
+                    machine_id: target.id,
+                    name: target.name,
+                    info: None,
+                    error: Some("SNMP skipped: printer is offline according to ping".to_string()),
+                    last_checked_at: Local::now().format("%Y-%m-%d %H:%M:%S").to_string(),
+                };
+                publish_printer(&snapshot, printer.clone()).await;
+                printers.push(printer);
+            }
+            Ok(Ok((target, Err(error)))) => {
+                let printer = PrinterSnmpSnapshot {
+                    machine_id: target.id,
+                    name: target.name,
+                    info: None,
+                    error: Some(format!("SNMP skipped: ping check failed: {error}")),
+                    last_checked_at: Local::now().format("%Y-%m-%d %H:%M:%S").to_string(),
+                };
+                publish_printer(&snapshot, printer.clone()).await;
+                printers.push(printer);
+            }
+            Ok(Err(error)) => errors.push(format!("Ping worker failed: {error}")),
+            Err(error) => errors.push(format!("Ping task failed: {error}")),
+        }
+    }
+
+    // PHASE 2 - Read and publish each online printer's counter immediately.
+    let mut counter_workers = JoinSet::new();
+    for target in online_targets.iter().cloned() {
+        let semaphore = semaphore.clone();
+        counter_workers.spawn(async move {
+            let permit = semaphore.acquire_owned().await.map_err(|error| error.to_string())?;
+            let _permit = permit;
+            let ip = target.ip.clone();
+            let counter = tauri::async_runtime::spawn_blocking(move || {
+                snmp::probe_and_read_counter(&ip)
+            }).await.map_err(|error| error.to_string())?;
+            Ok::<_, String>((target, counter))
+        });
+    }
+
+    let mut counters = std::collections::HashMap::<i64, Option<u64>>::new();
+    while let Some(result) = counter_workers.join_next().await {
+        match result {
+            Ok(Ok((target, counter))) => {
+                counters.insert(target.id, counter);
+                if let Some(value) = counter {
+                    publish_counter(&snapshot, &target, value).await;
+                    let paths = paths.clone();
+                    let machine_id = target.id;
+                    if let Err(error) = tauri::async_runtime::spawn_blocking(move || {
+                        store::insert_counter(&paths, machine_id, value)
+                    }).await.map_err(|error| error.to_string()).and_then(|result| result) {
+                        errors.push(format!("{}: counter database write failed: {}", target.name, error));
                     }
-                    tauri::async_runtime::spawn_blocking({
-                        let ip = ip.clone();
-                        move || snmp::probe_printer_with_counter(&ip, counter)
-                    }).await.map_err(|error| error.to_string())
                 }
-                Err(error) => Err(error),
-            };
+            }
+            Ok(Err(error)) => errors.push(format!("Counter worker failed: {error}")),
+            Err(error) => errors.push(format!("Counter task failed: {error}")),
+        }
+    }
+
+    // PHASE 3 - Read serial, toner, trays and printer alerts separately from counters.
+    let mut detail_workers = JoinSet::new();
+    for target in online_targets {
+        let semaphore = semaphore.clone();
+        let counter = counters.get(&target.id).copied().flatten();
+        detail_workers.spawn(async move {
+            let permit = semaphore.acquire_owned().await.map_err(|error| error.to_string())?;
+            let _permit = permit;
+            let ip = target.ip.clone();
+            let info = tauri::async_runtime::spawn_blocking(move || {
+                snmp::probe_printer_with_counter(&ip, counter)
+            }).await.map_err(|error| error.to_string())?;
             Ok::<_, String>((target, info))
         });
     }
 
-    let mut printers = Vec::new();
-    let mut errors = Vec::new();
-    while let Some(result) = workers.join_next().await {
+    while let Some(result) = detail_workers.join_next().await {
         match result {
             Ok(Ok((target, Ok(info)))) => {
                 if let Some(serial) = info.serial_number.as_deref() {
@@ -155,27 +221,36 @@ async fn poll_cycle(
                     }
                 }
                 let printer = PrinterSnmpSnapshot {
-                    machine_id: target.id, name: target.name, info: Some(info), error: None,
+                    machine_id: target.id,
+                    name: target.name,
+                    info: Some(info),
+                    error: None,
                     last_checked_at: Local::now().format("%Y-%m-%d %H:%M:%S").to_string(),
                 };
                 publish_printer(&snapshot, printer.clone()).await;
                 printers.push(printer);
             }
             Ok(Ok((target, Err(error)))) => {
+                let previous_info = snapshot.read().await.printers.iter()
+                    .find(|item| item.machine_id == target.id)
+                    .and_then(|item| item.info.clone());
                 let printer = PrinterSnmpSnapshot {
-                    machine_id: target.id, name: target.name, info: None, error: Some(error),
+                    machine_id: target.id,
+                    name: target.name,
+                    info: previous_info,
+                    error: Some(error),
                     last_checked_at: Local::now().format("%Y-%m-%d %H:%M:%S").to_string(),
                 };
                 publish_printer(&snapshot, printer.clone()).await;
                 printers.push(printer);
             }
-            Ok(Err(error)) => errors.push(format!("SNMP worker failed: {}", error)),
-            Err(error) => errors.push(format!("SNMP task failed: {}", error)),
+            Ok(Err(error)) => errors.push(format!("Detail worker failed: {error}")),
+            Err(error) => errors.push(format!("Detail task failed: {error}")),
         }
     }
+
     (printers, errors)
 }
-
 pub async fn start(paths: store::DatabasePaths, state: &SnmpMonitoringState) -> Result<(), String> {
     let mut task_slot = state.task.lock().await;
     if task_slot.as_ref().is_some_and(|task| !task.is_finished()) { return Ok(()); }
