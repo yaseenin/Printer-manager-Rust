@@ -210,7 +210,10 @@ pub fn machine_list(paths: &DatabasePaths) -> Result<Value, String> {
             "online": online,
             "today": today_prints,
             "yesterday": yesterday_prints,
-            "current_counter": counter
+            "current_counter": counter,
+            "serial": machine["serial"],
+            "last_online": machine["last_online"],
+            "is_color": machine["is_color"]
         }));
     }
     Ok(Value::Array(output))
@@ -338,6 +341,42 @@ pub fn save_detected_serial(
     ).map_err(|error| format!("Could not save printer serial number: {error}"))?;
 
     Ok(true)
+}
+
+/// Insert a printer using the legacy machines table columns.
+/// Optional serial storage is handled without changing the existing schema.
+pub fn insert_machine(
+    paths: &DatabasePaths,
+    name: &str,
+    ip: &str,
+    brand: &str,
+    model: &str,
+    is_color: i64,
+) -> Result<i64, String> {
+    let name = name.trim();
+    let ip = ip.trim();
+    if name.is_empty() {
+        return Err("Printer name is required".into());
+    }
+    if ip.is_empty() {
+        return Err("Printer IP address is required".into());
+    }
+
+    let conn = open_existing_database(&paths.primary)?;
+    let has_serial = has_column(&conn, "machines", "serial")?;
+    if has_serial {
+        conn.execute(
+            "INSERT INTO machines (name,ip,brand,model,is_color,serial) VALUES (?1,?2,?3,?4,?5,NULL)",
+            rusqlite::params![name, ip, brand.trim(), model.trim(), is_color],
+        ).map_err(|error| format!("Could not add printer: {error}"))?;
+    } else {
+        conn.execute(
+            "INSERT INTO machines (name,ip,brand,model,is_color) VALUES (?1,?2,?3,?4,?5)",
+            rusqlite::params![name, ip, brand.trim(), model.trim(), is_color],
+        ).map_err(|error| format!("Could not add printer: {error}"))?;
+    }
+
+    Ok(conn.last_insert_rowid())
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
