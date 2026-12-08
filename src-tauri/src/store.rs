@@ -215,7 +215,8 @@ pub fn machine_list(paths: &DatabasePaths) -> Result<Value, String> {
             "current_counter": counter,
             "serial": machine["serial"],
             "last_online": machine["last_online"],
-            "is_color": machine["is_color"]
+            "is_color": machine["is_color"],
+            "icon": printer_icon_data_url(paths, id)
         }));
     }
     Ok(Value::Array(output))
@@ -389,6 +390,61 @@ pub fn save_detected_serial(
     ).map_err(|error| format!("Could not save printer serial number: {error}"))?;
 
     Ok(true)
+}
+
+
+/// Load a printer's saved icon from the project data folder without changing the legacy database schema.
+fn printer_icon_data_url(paths: &DatabasePaths, machine_id: i64) -> Option<String> {
+    let directory = paths.primary.parent()?.join("printer-icons");
+    for (extension, mime) in [("png", "image/png"), ("jpg", "image/jpeg"), ("jpeg", "image/jpeg"), ("webp", "image/webp")] {
+        let path = directory.join(format!("{machine_id}.{extension}"));
+        if let Ok(bytes) = std::fs::read(path) {
+            use base64::Engine as _;
+            return Some(format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes)));
+        }
+    }
+    None
+}
+
+/// Copy a selected printer image into data/printer-icons, beside the active project database.
+pub fn save_printer_icon(paths: &DatabasePaths, machine_id: i64, data_url: &str) -> Result<(), String> {
+    use base64::Engine as _;
+    let (mime, encoded) = data_url.split_once(",")
+        .ok_or_else(|| "Invalid printer icon data".to_string())?;
+    let extension = match mime {
+        "data:image/png;base64" => "png",
+        "data:image/jpeg;base64" => "jpg",
+        "data:image/webp;base64" => "webp",
+        _ => return Err("Choose a PNG, JPG or WebP image".into()),
+    };
+    let bytes = base64::engine::general_purpose::STANDARD.decode(encoded)
+        .map_err(|error| format!("Could not decode printer icon: {error}"))?;
+    if bytes.is_empty() || bytes.len() > 2 * 1024 * 1024 {
+        return Err("Printer icon must be between 1 byte and 2 MB".into());
+    }
+    let conn = open_existing_database(&paths.primary)?;
+    let exists: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM machines WHERE id=?1)", [machine_id], |row| row.get(0)
+    ).map_err(|error| error.to_string())?;
+    if !exists { return Err(format!("Printer ID {machine_id} was not found")); }
+
+    let directory = paths.primary.parent()
+        .ok_or_else(|| "Could not resolve the project data directory".to_string())?
+        .join("printer-icons");
+    std::fs::create_dir_all(&directory)
+        .map_err(|error| format!("Could not create printer icon folder: {error}"))?;
+    let destination = directory.join(format!("{machine_id}.{extension}"));
+    let temporary = directory.join(format!("{machine_id}.{extension}.tmp"));
+    std::fs::write(&temporary, &bytes)
+        .map_err(|error| format!("Could not save printer icon: {error}"))?;
+    std::fs::rename(&temporary, &destination)
+        .map_err(|error| format!("Could not finalize printer icon: {error}"))?;
+    for other in ["png", "jpg", "jpeg", "webp"] {
+        if other != extension {
+            let _ = std::fs::remove_file(directory.join(format!("{machine_id}.{other}")));
+        }
+    }
+    Ok(())
 }
 
 /// Insert a printer using the legacy machines table columns.
