@@ -136,6 +136,16 @@ async fn analytics_live(
     result.map(Json).map_err(db_error)
 }
 
+async fn analytics_live_detail(
+    State(paths): State<Arc<DatabasePaths>>,
+    Extension(app_started_at): Extension<NaiveDateTime>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let result = tokio::task::spawn_blocking(move || {
+        store::analytics_live_detail(&paths, app_started_at)
+    }).await.map_err(|error| db_error(format!("Live analytics worker failed: {error}")))?;
+    result.map(Json).map_err(db_error)
+}
+
 async fn analytics_peak(State(paths): State<Arc<DatabasePaths>>) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let result = tokio::task::spawn_blocking(move || store::analytics_peak(&paths)).await
         .map_err(|error| db_error(format!("Peak analytics worker failed: {error}")))?;
@@ -170,6 +180,7 @@ pub async fn start(paths: DatabasePaths, app_started_at: NaiveDateTime) -> Resul
         .route("/analytics/daily", get(analytics_daily))
         .route("/analytics/report", get(analytics_report))
         .route("/analytics/heatmap", get(analytics_heatmap))
+        .route("/analytics/live/detail", get(analytics_live_detail).layer(Extension(app_started_at)))
         .route("/analytics/live", get(analytics_live).layer(Extension(app_started_at)))
         .route("/analytics/peak", get(analytics_peak))
         .with_state(shared_paths);
