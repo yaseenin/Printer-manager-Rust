@@ -396,17 +396,24 @@ pub fn probe_printer(ip: &str) -> Result<PrinterSnmpInfo, String> {
     probe_printer_with_counter(ip, total_impressions)
 }
 
-/// Complete the detailed SNMP probe using a counter value already read by the
-/// monitoring worker, avoiding a second set of counter requests.
-pub fn probe_printer_with_counter(
+/// Read the printer serial number independently from its counter and detail probes.
+pub fn probe_serial_number(ip: &str) -> Result<Option<String>, String> {
+    ip.parse::<std::net::IpAddr>()
+        .map_err(|_| format!("Invalid printer IP address: {ip}"))?;
+    Ok(read_serial(ip, DEFAULT_COMMUNITY))
+}
+
+/// Complete the detailed probe using counter and serial values already read by
+/// the monitoring worker, avoiding duplicate SNMP requests.
+pub fn probe_printer_details_with_serial(
     ip: &str,
     total_impressions: Option<u64>,
+    serial_number: Option<String>,
 ) -> Result<PrinterSnmpInfo, String> {
     ip.parse::<std::net::IpAddr>()
         .map_err(|_| format!("Invalid printer IP address: {ip}"))?;
 
     let community = DEFAULT_COMMUNITY;
-    let serial_number = read_serial(ip, community);
     let toner = read_toner(ip, community);
     let trays = read_trays(ip, community);
     let (alerts, errors) = read_alerts(ip, community);
@@ -429,6 +436,15 @@ pub fn probe_printer_with_counter(
         alerts,
         errors,
     })
+}
+
+/// Preserve the existing combined-probe API for callers outside the monitor.
+pub fn probe_printer_with_counter(
+    ip: &str,
+    total_impressions: Option<u64>,
+) -> Result<PrinterSnmpInfo, String> {
+    let serial_number = probe_serial_number(ip)?;
+    probe_printer_details_with_serial(ip, total_impressions, serial_number)
 }
 
 #[cfg(test)]
