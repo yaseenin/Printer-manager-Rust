@@ -453,6 +453,22 @@ pub fn save_printer_icon(paths: &DatabasePaths, machine_id: i64, data_url: &str)
     Ok(())
 }
 
+
+/// Insert a live SNMP counter using the same legacy table and local timestamp format as Python.
+pub fn insert_counter(paths: &DatabasePaths, machine_id: i64, total: u64) -> Result<(), String> {
+    let total = i64::try_from(total)
+        .map_err(|_| format!("Counter value {total} exceeds SQLite INTEGER range"))?;
+    let conn = open_existing_database(&paths.primary)?;
+    conn.busy_timeout(std::time::Duration::from_millis(2000))
+        .map_err(|error| format!("Could not configure counter database timeout: {error}"))?;
+    let timestamp = Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
+    conn.execute(
+        "INSERT INTO machine_counters (machine_id,total_impressions,timestamp) VALUES (?1,?2,?3)",
+        rusqlite::params![machine_id, total, timestamp],
+    ).map_err(|error| format!("Could not insert printer counter: {error}"))?;
+    Ok(())
+}
+
 /// Insert a printer using the legacy machines table columns.
 /// Optional serial storage is handled without changing the existing schema.
 pub fn insert_machine(
