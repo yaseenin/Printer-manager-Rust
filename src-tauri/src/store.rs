@@ -399,7 +399,7 @@ pub fn analytics_report(
         hour_totals[index % 48 / 2] += *value;
     }
     let busiest_hour = hour_totals.iter().enumerate().max_by_key(|(_, value)| *value);
-    let quietest_hour = hour_totals.iter().enumerate().min_by_key(|(_, value)| *value);
+    let quietest_hour = hour_totals.iter().enumerate().filter(|(_, value)| **value > 0).min_by_key(|(_, value)| *value);
     let busiest_day = weekday_totals.iter().enumerate().max_by_key(|(_, value)| *value);
     let days_of_week = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
