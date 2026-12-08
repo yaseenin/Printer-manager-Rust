@@ -1,7 +1,7 @@
 use crate::{snmp, store};
 use chrono::Local;
 use serde::Serialize;
-use std::{sync::Arc, time::Duration};
+use std::{sync::{Arc, atomic::{AtomicU64, Ordering}}, time::Duration};
 use tokio::sync::{Mutex, RwLock, Semaphore};
 use tokio::task::{JoinHandle, JoinSet};
 use tokio::time::{interval, timeout};
@@ -31,11 +31,12 @@ pub struct SnmpMonitoringSnapshot {
 pub struct SnmpMonitoringState {
     task: Mutex<Option<JoinHandle<()>>>,
     pub snapshot: Arc<RwLock<SnmpMonitoringSnapshot>>,
+    interval_seconds: Arc<AtomicU64>,
 }
 
 impl Default for SnmpMonitoringState {
     fn default() -> Self {
-        Self { task: Mutex::new(None), snapshot: Arc::new(RwLock::new(SnmpMonitoringSnapshot::default())) }
+        Self { task: Mutex::new(None), snapshot: Arc::new(RwLock::new(SnmpMonitoringSnapshot::default())), interval_seconds: Arc::new(AtomicU64::new(POLL_INTERVAL_SECONDS)) }
     }
 }
 
@@ -104,22 +105,23 @@ pub async fn start(paths: store::DatabasePaths, state: &SnmpMonitoringState) -> 
     let mut task_slot = state.task.lock().await;
     if task_slot.as_ref().is_some_and(|task| !task.is_finished()) { return Ok(()); }
     let snapshot = state.snapshot.clone();
+    let interval_seconds = state.interval_seconds.clone();
     {
         let mut current = snapshot.write().await;
         current.running = true;
-        current.interval_seconds = POLL_INTERVAL_SECONDS;
+        current.interval_seconds = interval_seconds.load(Ordering::Relaxed);
         current.last_error = None;
     }
     *task_slot = Some(tokio::spawn(async move {
-        let mut ticker = interval(Duration::from_secs(POLL_INTERVAL_SECONDS));
         loop {
-            ticker.tick().await;
             let (printers, errors) = poll_cycle(paths.clone()).await;
             let mut current = snapshot.write().await;
             current.printer_count = printers.len();
             current.printers = printers;
             current.last_cycle_at = Some(Local::now().format("%Y-%m-%d %H:%M:%S").to_string());
             current.last_error = if errors.is_empty() { None } else { Some(errors.join("; ")) };
+            drop(current);
+            tokio::time::sleep(Duration::from_secs(interval_seconds.load(Ordering::Relaxed))).await;
         }
     }));
     Ok(())
@@ -132,6 +134,16 @@ pub async fn stop(state: &SnmpMonitoringState) -> Result<(), String> {
             .await.map_err(|_| "SNMP monitoring did not stop within 10 seconds".to_string())?;
     }
     state.snapshot.write().await.running = false;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn set_snmp_poll_interval(seconds: u64, state: tauri::State<'_, SnmpMonitoringState>) -> Result<(), String> {
+    if ![15, 30, 60, 120, 300].contains(&seconds) {
+        return Err("SNMP refresh interval must be 15, 30, 60, 120 or 300 seconds".to_string());
+    }
+    state.interval_seconds.store(seconds, Ordering::Relaxed);
+    state.snapshot.write().await.interval_seconds = seconds;
     Ok(())
 }
 
