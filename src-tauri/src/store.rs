@@ -116,23 +116,25 @@ fn machines(conn: &Connection) -> Result<Vec<Value>, String> {
 fn daily_rows(conn: &Connection, machine_id: i64, days: i64) -> Result<Vec<(String, i64)>, String> {
     let today = Local::now().date_naive();
     let start = today - Duration::days(days.saturating_sub(1));
-    let before_start = start - Duration::days(1);
+    let tomorrow = today + Duration::days(1);
+    let start_timestamp = start.and_hms_opt(0, 0, 0).unwrap().format("%Y-%m-%d %H:%M:%S").to_string();
+    let end_timestamp = tomorrow.and_hms_opt(0, 0, 0).unwrap().format("%Y-%m-%d %H:%M:%S").to_string();
 
     let mut stmt = conn.prepare(
-        "SELECT date(timestamp), MAX(total_impressions)
+        "SELECT substr(timestamp,1,10), MAX(total_impressions)
          FROM machine_counters
-         WHERE machine_id=?1 AND date(timestamp)>=?2
-         GROUP BY date(timestamp) ORDER BY date(timestamp)"
+         WHERE machine_id=?1 AND timestamp>=?2 AND timestamp<?3
+         GROUP BY substr(timestamp,1,10) ORDER BY substr(timestamp,1,10)"
     ).map_err(|error| error.to_string())?;
-    let rows = stmt.query_map(rusqlite::params![machine_id, before_start.format("%Y-%m-%d").to_string()], |row| {
+    let rows = stmt.query_map(rusqlite::params![machine_id, start_timestamp, end_timestamp], |row| {
         Ok((row.get::<_, String>(0)?, row.get::<_, Option<i64>>(1)?.unwrap_or(0)))
     }).map_err(|error| error.to_string())?;
     let mut maxima = std::collections::HashMap::new();
     for row in rows { let (day, max) = row.map_err(|error| error.to_string())?; maxima.insert(day, max); }
 
     let baseline: Option<i64> = conn.query_row(
-        "SELECT MAX(total_impressions) FROM machine_counters WHERE machine_id=?1 AND date(timestamp) < ?2",
-        rusqlite::params![machine_id, start.format("%Y-%m-%d").to_string()],
+        "SELECT MAX(total_impressions) FROM machine_counters WHERE machine_id=?1 AND timestamp < ?2",
+        rusqlite::params![machine_id, start_timestamp],
         |row| row.get(0)
     ).optional().map_err(|error| error.to_string())?.flatten();
     let mut last_max = baseline.unwrap_or(0);
