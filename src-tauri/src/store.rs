@@ -274,16 +274,25 @@ pub fn analytics_heatmap(paths: &DatabasePaths, days: i64) -> Result<Value, Stri
 
 pub fn analytics_live(paths: &DatabasePaths) -> Result<Value, String> {
     let conn = open_read_only(&paths.primary)?;
-    let today = Local::now().date_naive().format("%Y-%m-%d").to_string();
+    let now = Local::now();
+    let today = now.date_naive().format("%Y-%m-%d").to_string();
     let mut stmt = conn.prepare(
         "SELECT ts,SUM(clicks) FROM analytics_30min WHERE ts LIKE ?1 GROUP BY ts ORDER BY ts"
     ).map_err(|error| error.to_string())?;
     let rows = stmt.query_map([format!("{today}%")], |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)))
         .map_err(|error| error.to_string())?;
-    let mut output = serde_json::Map::new();
+    let mut recorded = serde_json::Map::new();
     for row in rows {
         let (ts, clicks) = row.map_err(|error| error.to_string())?;
-        if ts.len() >= 16 { output.insert(ts[11..16].to_string(), json!(clicks)); }
+        if ts.len() >= 16 { recorded.insert(ts[11..16].to_string(), json!(clicks)); }
+    }
+
+    // Include every elapsed 30-minute slot, even when no printer recorded activity.
+    let current_slot = (now.hour() * 2 + u32::from(now.minute() >= 30)) as usize;
+    let mut output = serde_json::Map::new();
+    for slot in 0..=current_slot {
+        let time = format!("{:02}:{:02}", slot / 2, if slot % 2 == 0 { 0 } else { 30 });
+        output.insert(time.clone(), recorded.get(&time).cloned().unwrap_or(json!(0)));
     }
     Ok(Value::Object(output))
 }
