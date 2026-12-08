@@ -264,7 +264,7 @@ export default function App() {
  function exportReportsExcel(){
   if(!filteredReports.length){setError("No report rows are available for the selected filters.");return;}
   const xmlEscape=(value:unknown)=>String(value??"").replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;").replaceAll('"',"&quot;").replaceAll("'","&apos;");
-  const sheetName=(value:string)=>value.replace(/[\\/?*\\[\\]:]/g," ").trim().slice(0,31)||"Printer";
+  const sheetName=(value:string)=>value.split("").filter(character=>!["\\","/","?","*",":","[","]"].includes(character)).join("").trim().slice(0,31)||"Printer";
   const used=new Set<string>();
   const makeSheet=(name:string,rows:unknown[][])=>{let safe=sheetName(name);let base=safe;let suffix=2;while(used.has(safe)){safe=(base.slice(0,27)+" "+suffix++).slice(0,31);}used.add(safe);const body=rows.map(row=>"<Row>"+row.map(value=>{const numeric=typeof value==="number"&&Number.isFinite(value);return "<Cell><Data ss:Type=\""+(numeric?"Number":"String")+"\">"+xmlEscape(value)+"</Data></Cell>";}).join("")+"</Row>").join("");return "<Worksheet ss:Name=\""+xmlEscape(safe)+"\"><Table>"+body+"</Table></Worksheet>";};
   const sheets:string[]=[];
