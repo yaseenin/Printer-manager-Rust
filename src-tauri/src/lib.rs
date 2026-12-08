@@ -407,6 +407,18 @@ async fn create_database_backup(
 }
 
 #[tauri::command]
+fn get_database_backups(app: tauri::AppHandle) -> Result<serde_json::Value, String> {
+    let root = app.path().app_data_dir().map_err(|error| error.to_string())?.join("backups");
+    Ok(database_backup::list_backups(&root))
+}
+
+#[tauri::command]
+fn schedule_database_restore(backup_id: String, app: tauri::AppHandle) -> Result<serde_json::Value, String> {
+    let root = app.path().app_data_dir().map_err(|error| error.to_string())?.join("backups");
+    database_backup::schedule_restore(&root, &backup_id)
+}
+
+#[tauri::command]
 fn get_database_backup_status(app: tauri::AppHandle) -> Result<serde_json::Value, String> {
     let root = app.path().app_data_dir().map_err(|error| error.to_string())?.join("backups");
     Ok(database_backup::status(&root))
@@ -441,6 +453,10 @@ pub fn run() {
 
             let app_data_dir = app.path().app_data_dir()?;
             let database_paths = store::DatabasePaths::resolve(app_data_dir.clone());
+            if let Err(error) = database_backup::apply_pending_restore(&database_paths, &app_data_dir.join("backups")) {
+                tracing::error!("Scheduled database restore failed: {error}");
+                return Err(std::io::Error::other(error).into());
+            }
             tracing::info!(
                 "Primary database: {} (exists: {})",
                 database_paths.primary.display(),
@@ -548,6 +564,8 @@ pub fn run() {
             run_database_write_test,
             create_database_backup,
             get_database_backup_status,
+            get_database_backups,
+            schedule_database_restore,
             inspect_sqlite_database,
             ping_printer,
             open_printer_web_ui,
