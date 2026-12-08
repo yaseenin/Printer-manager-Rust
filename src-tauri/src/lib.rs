@@ -197,6 +197,23 @@ async fn get_machine_list(databases: tauri::State<'_, store::DatabasePaths>) -> 
     tauri::async_runtime::spawn_blocking(move || store::machine_list(&paths)).await.map_err(|e| e.to_string())?
 }
 #[tauri::command]
+async fn add_printer(
+    name: String,
+    ip: String,
+    brand: String,
+    model: String,
+    is_color: i64,
+    databases: tauri::State<'_, store::DatabasePaths>,
+) -> Result<i64, String> {
+    let paths = databases.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        store::insert_machine(&paths, &name, &ip, &brand, &model, is_color)
+    })
+    .await
+    .map_err(|error| format!("Add-printer worker failed: {error}"))?
+}
+
+#[tauri::command]
 async fn get_reports_data(databases: tauri::State<'_, store::DatabasePaths>) -> Result<serde_json::Value, String> {
     let paths = databases.inner().clone();
     tauri::async_runtime::spawn_blocking(move || store::reports(&paths)).await.map_err(|e| e.to_string())?
@@ -364,6 +381,7 @@ pub fn run() {
             get_engine_status,
             get_dashboard_data,
             get_machine_list,
+            add_printer,
             get_reports_data,
             get_analytics_daily,
             get_analytics_heatmap,
