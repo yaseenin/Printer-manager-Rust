@@ -61,7 +61,7 @@ export default function App() {
  const [dbTestBusy,setDbTestBusy]=useState(false);
  const [dbTestError,setDbTestError]=useState("");
  const [engine,setEngine]=useState<Engine|null>(null);
- const [snmpState,setSnmpState]=useState<{running:boolean;interval_seconds:number;printer_count:number;last_cycle_at?:string;last_error?:string;printers:SnmpItem[]}|null>(null);
+ const [snmpState,setSnmpState]=useState<{running:boolean;interval_seconds:number;printer_count:number;last_cycle_at?:string;updated_at?:string;last_error?:string;printers:SnmpItem[]}|null>(null);
  const [busy,setBusy]=useState(false); const [error,setError]=useState("");
  const [range,setRange]=useState(7); const [snmpRefreshSeconds,setSnmpRefreshSeconds]=useState(([5,15,30,60].includes(Number(localStorage.getItem("pm.snmpRefreshSeconds"))) ? Number(localStorage.getItem("pm.snmpRefreshSeconds")) : 60));
  const dashboardDays=useMemo(()=>new Date().getDay()===1?14:7,[]);
@@ -90,7 +90,7 @@ export default function App() {
     invoke<{hour:number|null;clicks:number}>("get_analytics_peak"),
     invoke<Consumable[]>("get_consumables_data"),invoke<ConsumableLog[]>("get_consumable_logs"),
     invoke<DbStatus>("get_database_paths"),invoke<Engine>("get_engine_status"),
-    invoke<{running:boolean;interval_seconds:number;printer_count:number;last_cycle_at?:string;last_error?:string;printers:SnmpItem[]}>("get_snmp_monitoring_status"),
+    invoke<{running:boolean;interval_seconds:number;printer_count:number;last_cycle_at?:string;updated_at?:string;last_error?:string;printers:SnmpItem[]}>("get_snmp_monitoring_status"),
     invoke<Daily>("get_analytics_daily",{days:dashboardDays})
    ]);
    const [d,p,da,h,lv,pk,cs,lg,ds,en,sm,dd]=tasks;
@@ -124,9 +124,10 @@ export default function App() {
  },[section]);
  useEffect(()=>{void invoke("set_snmp_poll_interval",{seconds:snmpRefreshSeconds}).then(()=>setSnmpState(current=>current?{...current,interval_seconds:snmpRefreshSeconds}:current)).catch(e=>setError(String(e)));localStorage.setItem("pm.snmpRefreshSeconds",String(snmpRefreshSeconds));},[snmpRefreshSeconds]);
  const lastSnmpCycle=useRef("");
+ const lastSnmpUpdate=useRef("");
  const lastSnmpInterval=useRef(0);
  const snmpStatusRequest=useRef(false);
- useEffect(()=>{const timer=window.setInterval(async()=>{if(snmpStatusRequest.current)return;snmpStatusRequest.current=true;try{const status=await invoke<{running:boolean;interval_seconds:number;printer_count:number;last_cycle_at?:string;last_error?:string;printers:SnmpItem[]}>("get_snmp_monitoring_status");if(status.last_cycle_at!==lastSnmpCycle.current||status.interval_seconds!==lastSnmpInterval.current){setSnmpState(status);lastSnmpInterval.current=status.interval_seconds;}if(status.last_cycle_at&&status.last_cycle_at!==lastSnmpCycle.current){lastSnmpCycle.current=status.last_cycle_at;const [updatedDashboard,updatedPrinters,updatedDashboardDaily]=await Promise.all([invoke<Dashboard>("get_dashboard_data"),invoke<Printer[]>("get_machine_list"),invoke<Daily>("get_analytics_daily",{days:dashboardDays})]);setDashboard(updatedDashboard);setPrinters(updatedPrinters);setDashboardDaily(updatedDashboardDaily);}}catch(e){setError(String(e));}finally{snmpStatusRequest.current=false;}},2000);return()=>window.clearInterval(timer);},[]);
+ useEffect(()=>{const timer=window.setInterval(async()=>{if(snmpStatusRequest.current)return;snmpStatusRequest.current=true;try{const status=await invoke<{running:boolean;interval_seconds:number;printer_count:number;last_cycle_at?:string;updated_at?:string;last_error?:string;printers:SnmpItem[]}>("get_snmp_monitoring_status");if(status.updated_at!==lastSnmpUpdate.current||status.interval_seconds!==lastSnmpInterval.current){setSnmpState(status);lastSnmpUpdate.current=status.updated_at??"";lastSnmpInterval.current=status.interval_seconds;}if(status.last_cycle_at&&status.last_cycle_at!==lastSnmpCycle.current){lastSnmpCycle.current=status.last_cycle_at;const [updatedDashboard,updatedPrinters,updatedDashboardDaily]=await Promise.all([invoke<Dashboard>("get_dashboard_data"),invoke<Printer[]>("get_machine_list"),invoke<Daily>("get_analytics_daily",{days:dashboardDays})]);setDashboard(updatedDashboard);setPrinters(updatedPrinters);setDashboardDaily(updatedDashboardDaily);}}catch(e){setError(String(e));}finally{snmpStatusRequest.current=false;}},2000);return()=>window.clearInterval(timer);},[]);
  useEffect(()=>{document.documentElement.dataset.theme=theme;localStorage.setItem("pm.theme",theme);},[theme]);
  useEffect(()=>{localStorage.setItem("pm.paperAlerts",JSON.stringify(paperAlertSettings));},[paperAlertSettings]);
  useEffect(()=>{if(!snmpState)return;for(const item of snmpState.printers){for(const [key,tray] of Object.entries(item.info?.trays??{})){const id=item.machine_id+":"+key;const current=tray.status;const previous=previousTrayStates.current[id];const message=item.name+" · "+tray.name+" is empty";const printerSetting=paperAlertSettings.printers[String(item.machine_id)];const enabled=printerSetting?.enabled!==false&&printerSetting?.trays?.[key]!==false;if(current==="ok"){setPaperAlertMessages(alerts=>alerts.filter(alert=>alert!==message));}else if(paperAlertSettings.enabled&&enabled&&current==="empty"&&previous!=="empty"){setPaperAlertMessages(alerts=>[message,...alerts].slice(0,12));if("Notification" in window&&Notification.permission==="granted")new Notification("Printer paper alert",{body:message});}previousTrayStates.current[id]=current;}}},[snmpState,paperAlertSettings]);
