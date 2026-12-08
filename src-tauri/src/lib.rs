@@ -358,7 +358,8 @@ pub fn run() {
                 .try_init();
             app.manage(LoggingGuard(guard));
 
-            let database_paths = store::DatabasePaths::resolve(app.path().app_data_dir()?);
+            let app_data_dir = app.path().app_data_dir()?;
+            let database_paths = store::DatabasePaths::resolve(app_data_dir.clone());
             tracing::info!(
                 "Primary database: {} (exists: {})",
                 database_paths.primary.display(),
@@ -376,10 +377,12 @@ pub fn run() {
                 .map_err(std::io::Error::other)?;
 
             let analytics_state = app.state::<analytics_recorder::AnalyticsRecorderState>();
+            let analytics_started_at = analytics_state.initialize_started_at(&app_data_dir, &database_paths.primary)
+                .map_err(std::io::Error::other)?;
             tauri::async_runtime::block_on(analytics_recorder::start(database_paths.clone(), analytics_state.inner()))
                 .map_err(std::io::Error::other)?;
 
-            let api_server = tauri::async_runtime::block_on(api::start(database_paths, analytics_state.started_at()))
+            let api_server = tauri::async_runtime::block_on(api::start(database_paths, analytics_started_at))
                 .map_err(std::io::Error::other)?;
             app.manage(api_server);
 
