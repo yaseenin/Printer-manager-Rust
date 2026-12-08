@@ -326,3 +326,37 @@ tr:hover td { background:#17243a; }
 :root[data-theme="light"] .printer-list-controls,:root[data-theme="light"] .printer-history-panel { background:#fff; border-color:#cbd5e1; }
 :root[data-theme="light"] .printer-search input,:root[data-theme="light"] .printer-edit-form input { background:#fff; color:#263449; border-color:#cbd5e1; }
 @media(max-width:620px){.printer-edit-form{grid-template-columns:1fr}.printer-edit-form h3,.printer-edit-form .panel-actions,.printer-edit-form .muted-text{grid-column:1}.printer-list-controls .sort-control{width:100%;justify-content:space-between}}
+
+
+/* Phase 2: date-filtered analytics, weekday patterns and detailed breakdowns */
+.analytics-toolbar { align-items:end; flex-wrap:wrap; gap:12px; }
+.analytics-custom-range { display:flex; align-items:end; flex-wrap:wrap; gap:8px; }
+.analytics-custom-range label,.analytics-machine-filter { display:grid; gap:5px; color:var(--muted,#8fa0b8); font-size:10px; }
+.analytics-custom-range input,.analytics-machine-filter select { min-width:125px; padding:8px 9px; border:1px solid #30435e; border-radius:7px; background:#0d1728; color:inherit; font:inherit; }
+.analytics-machine-filter select { min-width:160px; }
+.analytics-insights { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:10px; }
+.analytics-insights>div { display:flex; min-width:0; flex-direction:column; gap:8px; padding:12px; border:1px solid #29384e; border-radius:8px; background:#151f31; }
+.analytics-insights span { color:#8291a7; font-size:10px; }
+.analytics-insights strong { color:#dbe5f2; font-size:13px; overflow-wrap:anywhere; }
+.weekday-breakdown { display:grid; gap:10px; }
+.weekday-breakdown>div { display:grid; grid-template-columns:42px minmax(80px,1fr) 90px; align-items:center; gap:10px; font-size:11px; }
+.weekday-breakdown>div>span { color:var(--muted,#8fa0b8); }
+.weekday-breakdown>div>div { height:10px; overflow:hidden; border-radius:8px; background:#202d41; }
+.weekday-breakdown>div>div i { display:block; height:100%; border-radius:8px; background:#528bd5; }
+.weekday-breakdown>div>strong { text-align:right; color:var(--text,#e6edf7); font-variant-numeric:tabular-nums; }
+.analytics-machine-list,.analytics-daily-list { display:grid; gap:12px; }
+.analytics-machine-row,.analytics-daily-row { display:grid; grid-template-columns:minmax(220px, .8fr) minmax(180px,1.2fr); align-items:center; gap:16px; padding:12px 0; border-bottom:1px solid #29384e; }
+.analytics-machine-info,.analytics-daily-row>div:first-child { display:grid; gap:5px; min-width:0; }
+.analytics-machine-info strong,.analytics-daily-row strong { color:var(--text,#e6edf7); font-size:12px; }
+.analytics-machine-info b { color:#8fb9ef; font-size:12px; }
+.analytics-machine-info small,.analytics-daily-row small { color:var(--muted,#8fa0b8); font-size:10px; overflow-wrap:anywhere; }
+.analytics-slot-bars { display:flex; align-items:end; gap:2px; height:54px; min-width:0; padding:3px 2px 0; border-bottom:1px solid #40516a; }
+.analytics-slot-bars i { flex:1 1 0; min-width:1px; border-radius:2px 2px 0 0; background:#528bd5; }
+.analytics-daily-row .analytics-slot-bars { height:44px; }
+:root[data-theme="light"] .analytics-custom-range input,:root[data-theme="light"] .analytics-machine-filter select { background:#fff; color:#263449; border-color:#cbd5e1; }
+:root[data-theme="light"] .analytics-insights>div { background:#f7f9fc; border-color:#dce3ee; }
+:root[data-theme="light"] .analytics-insights strong { color:#263247; }
+:root[data-theme="light"] .weekday-breakdown>div>div { background:#e7edf5; }
+:root[data-theme="light"] .analytics-machine-row,:root[data-theme="light"] .analytics-daily-row { border-color:#dce3ee; }
+@media(max-width:900px){.analytics-insights{grid-template-columns:repeat(2,minmax(0,1fr))}.analytics-toolbar{align-items:stretch}.analytics-custom-range{width:100%}}
+@media(max-width:620px){.analytics-insights{grid-template-columns:1fr}.analytics-machine-row,.analytics-daily-row{grid-template-columns:1fr}.analytics-machine-row .analytics-slot-bars{height:48px}.analytics-custom-range label{flex:1}.analytics-custom-range input{width:100%;box-sizing:border-box}}
