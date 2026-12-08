@@ -272,7 +272,7 @@ export default function App() {
   sheets.push(makeSheet("Monthly Summary", [["Month","Total Prints"],...monthlyReports.map(row=>[row.month,row.prints])]));
   for(const printer of printerReportTotals){const rows=filteredReports.filter(row=>row.machine_id===printer.machine_id).sort((a,b)=>a.date.localeCompare(b.date));sheets.push(makeSheet(printer.machine_name,[["Date","Printer","Machine ID","Prints"],...rows.map(row=>[row.date,row.machine_name,row.machine_id,row.prints])]));}
   const workbook='<?xml version="1.0" encoding="UTF-8"?><?mso-application progid="Excel.Sheet"?><Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet" xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet">'+sheets.join("")+"</Workbook>";
-  const blob=new Blob(["\\uFEFF",workbook],{type:"application/vnd.ms-excel;charset=utf-8"});const url=URL.createObjectURL(blob);const link=document.createElement("a");link.href=url;link.download="printer-reports-"+today()+".xls";link.click();URL.revokeObjectURL(url);
+  const blob=new Blob(["\uFEFF",workbook],{type:"application/vnd.ms-excel;charset=utf-8"});const url=URL.createObjectURL(blob);const link=document.createElement("a");link.href=url;link.download="printer-reports-"+today()+".xls";link.click();URL.revokeObjectURL(url);
  }
  function exportLiveToday(){
   const selected=liveTodayDetail?.machines.filter(machine=>liveTodayMachine==="all"||String(machine.machine_id)===liveTodayMachine)??[];
