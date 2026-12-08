@@ -16,7 +16,10 @@ const MASTER: &[(&str, &str, &str)] = &[
 
 fn open_existing(path: &Path) -> Result<Connection,String> {
  if !path.is_file() { return Err(format!("Consumables database file not found: {}",path.display())); }
- Connection::open_with_flags(path,OpenFlags::SQLITE_OPEN_READ_WRITE|OpenFlags::SQLITE_OPEN_NO_MUTEX).map_err(|e|e.to_string())
+ let conn=Connection::open_with_flags(path,OpenFlags::SQLITE_OPEN_READ_WRITE|OpenFlags::SQLITE_OPEN_NO_MUTEX).map_err(|e|e.to_string())?;
+ conn.busy_timeout(std::time::Duration::from_secs(5)).map_err(|e|format!("Could not configure consumables database busy timeout: {e}"))?;
+ conn.execute_batch("PRAGMA synchronous=FULL;").map_err(|e|format!("Could not enable full consumables database write durability: {e}"))?;
+ Ok(conn)
 }
 fn require_table(conn:&Connection,name:&str)->Result<(),String>{
  let exists:bool=conn.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name=?1)",[name],|r|r.get(0)).map_err(|e|e.to_string())?;
