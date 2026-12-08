@@ -1,7 +1,7 @@
 use crate::{ping, snmp, store};
 use chrono::{Local, NaiveDateTime};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
-use std::{path::Path, sync::Arc, time::Duration};
+use std::{fs, path::Path, sync::{Arc, RwLock}, time::Duration};
 use tokio::{sync::Mutex, task::JoinHandle, time::{interval, timeout}};
 
 const POLL_SECONDS: u64 = 60;
@@ -9,20 +9,78 @@ const LOCK_RETRIES: usize = 5;
 
 pub struct AnalyticsRecorderState {
     task: Mutex<Option<JoinHandle<()>>>,
-    started_at: NaiveDateTime,
+    started_at: RwLock<NaiveDateTime>,
 }
 
 impl Default for AnalyticsRecorderState {
     fn default() -> Self {
         Self {
             task: Mutex::new(None),
-            started_at: Local::now().naive_local(),
+            started_at: RwLock::new(Local::now().naive_local()),
         }
     }
 }
 
 impl AnalyticsRecorderState {
-    pub fn started_at(&self) -> NaiveDateTime { self.started_at }
+    pub fn started_at(&self) -> NaiveDateTime {
+        *self.started_at.read().unwrap_or_else(|error| error.into_inner())
+    }
+
+    pub fn initialize_started_at(
+        &self,
+        app_data_dir: &Path,
+        database_path: &Path,
+    ) -> Result<NaiveDateTime, String> {
+        let now = Local::now().naive_local();
+        fs::create_dir_all(app_data_dir)
+            .map_err(|error| format!("Could not create analytics session directory: {error}"))?;
+        let marker_path = app_data_dir.join("analytics_session_start.txt");
+
+        if let Ok(saved) = fs::read_to_string(&marker_path) {
+            if let Ok(saved_at) = NaiveDateTime::parse_from_str(saved.trim(), "%Y-%m-%d %H:%M:%S") {
+                if saved_at.date() == now.date() {
+                    *self.started_at.write().unwrap_or_else(|error| error.into_inner()) = saved_at;
+                    return Ok(saved_at);
+                }
+            }
+        }
+
+        // If this version is being launched after an earlier same-day run,
+        // recover its first recorded polling time before creating the marker.
+        let start_at = if database_path.is_file() {
+            match Connection::open_with_flags(database_path, OpenFlags::SQLITE_OPEN_READ_ONLY) {
+                Ok(conn) => {
+                    let start = conn.query_row(
+                        "SELECT MIN(timestamp) FROM machine_counters WHERE timestamp >= ?1 AND timestamp < ?2",
+                        params![
+                            now.date().and_hms_opt(0, 0, 0).unwrap().format("%Y-%m-%d %H:%M:%S").to_string(),
+                            (now.date() + chrono::Duration::days(1)).and_hms_opt(0, 0, 0).unwrap().format("%Y-%m-%d %H:%M:%S").to_string()
+                        ],
+                        |row| row.get::<_, Option<String>>(0),
+                    );
+                    match start {
+                        Ok(Some(value)) => NaiveDateTime::parse_from_str(&value, "%Y-%m-%d %H:%M:%S").unwrap_or(now),
+                        Ok(None) => now,
+                        Err(error) => {
+                            tracing::warn!("Could not recover today's analytics start time from counters: {error}");
+                            now
+                        }
+                    }
+                }
+                Err(error) => {
+                    tracing::warn!("Could not open database to recover analytics start time: {error}");
+                    now
+                }
+            }
+        } else {
+            now
+        };
+
+        fs::write(&marker_path, start_at.format("%Y-%m-%d %H:%M:%S").to_string())
+            .map_err(|error| format!("Could not save analytics session start time: {error}"))?;
+        *self.started_at.write().unwrap_or_else(|error| error.into_inner()) = start_at;
+        Ok(start_at)
+    }
 }
 
 fn open_database(path: &Path) -> Result<Connection, String> {
