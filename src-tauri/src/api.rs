@@ -55,6 +55,13 @@ struct DaysQuery {
     days: Option<i64>,
 }
 
+#[derive(Deserialize)]
+struct AnalyticsReportQuery {
+    start_date: String,
+    end_date: String,
+    machine_id: Option<i64>,
+}
+
 async fn index() -> Json<Value> {
     Json(json!({"status":"PrintShop API v14 running"}))
 }
@@ -97,6 +104,16 @@ async fn analytics_daily(
     let days = query.days.unwrap_or(7);
     let result = tokio::task::spawn_blocking(move || store::analytics_daily(&paths, days)).await
         .map_err(|error| db_error(format!("Daily analytics worker failed: {error}")))?;
+    result.map(Json).map_err(db_error)
+}
+
+async fn analytics_report(
+    State(paths): State<Arc<DatabasePaths>>,
+    Query(query): Query<AnalyticsReportQuery>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let result = tokio::task::spawn_blocking(move || {
+        store::analytics_report(&paths, &query.start_date, &query.end_date, query.machine_id)
+    }).await.map_err(|error| db_error(format!("Analytics report worker failed: {error}")))?;
     result.map(Json).map_err(db_error)
 }
 
@@ -151,6 +168,7 @@ pub async fn start(paths: DatabasePaths, app_started_at: NaiveDateTime) -> Resul
         .route("/consumables/note", post(consumables_note))
         .route("/consumables/reset", post(consumables_reset))
         .route("/analytics/daily", get(analytics_daily))
+        .route("/analytics/report", get(analytics_report))
         .route("/analytics/heatmap", get(analytics_heatmap))
         .route("/analytics/live", get(analytics_live).layer(Extension(app_started_at)))
         .route("/analytics/peak", get(analytics_peak))
