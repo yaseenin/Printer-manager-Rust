@@ -166,7 +166,9 @@ fn latest_counter(conn: &Connection, machine_id: i64) -> Result<Value, String> {
 
 pub fn dashboard(paths: &DatabasePaths) -> Result<Value, String> {
     let conn = open_existing_database(&paths.primary)?;
-    let list = machines(&conn)?;
+    let list = machines(&conn)?.into_iter()
+        .filter(|machine| machine["active"].as_i64().unwrap_or(1) != 0)
+        .collect::<Vec<_>>();
     let today = Local::now().date_naive().format("%Y-%m-%d").to_string();
     let mut online = 0_i64;
     let mut offline = 0_i64;
@@ -193,7 +195,7 @@ pub fn machine_list(paths: &DatabasePaths) -> Result<Value, String> {
     let conn = open_read_only(&paths.primary)?;
     let mut output = Vec::new();
     let today = Local::now().date_naive().format("%Y-%m-%d").to_string();
-    for machine in machines(&conn)? {
+    for machine in machines(&conn)?.into_iter().filter(|machine| machine["active"].as_i64().unwrap_or(1) != 0) {
         let id = machine["id"].as_i64().unwrap_or_default();
         let rows = daily_rows(&conn, id, 30)?;
         let today_prints = rows.iter().find(|(day, _)| day == &today).map(|(_, value)| *value).unwrap_or(0);
