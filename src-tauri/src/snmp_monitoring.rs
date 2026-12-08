@@ -139,8 +139,8 @@ pub async fn stop(state: &SnmpMonitoringState) -> Result<(), String> {
 
 #[tauri::command]
 pub async fn set_snmp_poll_interval(seconds: u64, state: tauri::State<'_, SnmpMonitoringState>) -> Result<(), String> {
-    if ![15, 30, 60, 120, 300].contains(&seconds) {
-        return Err("SNMP refresh interval must be 15, 30, 60, 120 or 300 seconds".to_string());
+    if ![5, 15, 30, 60].contains(&seconds) {
+        return Err("SNMP refresh interval must be 5, 15, 30 or 60 seconds".to_string());
     }
     state.interval_seconds.store(seconds, Ordering::Relaxed);
     state.snapshot.write().await.interval_seconds = seconds;
