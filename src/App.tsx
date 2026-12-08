@@ -240,6 +240,9 @@ export default function App() {
   try{
    const result=await invoke<NonNullable<typeof backupStatus>>("create_database_backup");
    setBackupStatus(result);
+   const backups=await invoke<{backups:{id:string;created_at:string;primary_bytes:number;consumables_bytes:number}[]}>("get_database_backups");
+   setBackupSets(backups.backups);
+   setRestoreBackupId(current=>current||backups.backups[0]?.id||"");
   }catch(e){
    setBackupStatus(current=>({...current,success:false,last_error:String(e)}));
   }finally{
