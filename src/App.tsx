@@ -53,7 +53,7 @@ export default function App() {
  const [historyDays,setHistoryDays]=useState(30);
  const [historyBusy,setHistoryBusy]=useState(false);
  const [printerSearch,setPrinterSearch]=useState("");
- const [machineRefreshMode,setMachineRefreshMode]=useState(localStorage.getItem("pm.machineRefreshMode")||"off");
+ const [machineRefreshMode,setMachineRefreshMode]=useState((["off","30","60","120"].includes(localStorage.getItem("pm.machineRefreshMode")||"off")?localStorage.getItem("pm.machineRefreshMode"):"off")||"off");
  const [paperAlertMessages,setPaperAlertMessages]=useState<string[]>([]);
  const [detailBusy,setDetailBusy]=useState(false);
  const [paperAlertSettings,setPaperAlertSettings]=useState<{enabled:boolean;printers:Record<string,{enabled:boolean;trays:Record<string,boolean>}>}>(()=>{try{return JSON.parse(localStorage.getItem("pm.paperAlerts")||"null")??{enabled:true,printers:{}};}catch{return {enabled:true,printers:{}};}});
@@ -210,10 +210,10 @@ export default function App() {
  function exportAnalytics(){csvDownload("printer-analytics-"+today()+".csv",[["Date","Prints"],...(daily?.data??[]).map(x=>[x.date,String(x.clicks)])]);}
  function updatePaperAlertSettings(update:(current:typeof paperAlertSettings)=>typeof paperAlertSettings){setPaperAlertSettings(current=>update(current));}
  async function requestPaperNotifications(){if("Notification" in window&&Notification.permission==="default"){const permission=await Notification.requestPermission();if(permission!=="granted")setError("Windows notifications were not enabled. In-app paper alerts remain available.");}}
- async function refreshPrinterList(){
+ const refreshPrinterList=useCallback(async()=>{
   try{const updated=await invoke<Printer[]>("get_machine_list");setPrinters(updated);return updated;}
   catch(e){setError(String(e));throw e;}
- }
+ },[]);
  useEffect(()=>{
   localStorage.setItem("pm.machineRefreshMode",machineRefreshMode);
   if(machineRefreshMode==="off")return;
@@ -221,7 +221,7 @@ export default function App() {
   if(![30,60,120].includes(seconds))return;
   const timer=window.setInterval(()=>{void refreshPrinterList().catch(()=>{});},seconds*1000);
   return()=>window.clearInterval(timer);
- },[machineRefreshMode]);
+ },[machineRefreshMode,refreshPrinterList]);
  useEffect(()=>{
   if(!selectedPrinter)return;
   let active=true;
