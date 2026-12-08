@@ -9,10 +9,20 @@ const LOCK_RETRIES: usize = 5;
 
 pub struct AnalyticsRecorderState {
     task: Mutex<Option<JoinHandle<()>>>,
+    started_at: NaiveDateTime,
 }
 
 impl Default for AnalyticsRecorderState {
-    fn default() -> Self { Self { task: Mutex::new(None) } }
+    fn default() -> Self {
+        Self {
+            task: Mutex::new(None),
+            started_at: Local::now().naive_local(),
+        }
+    }
+}
+
+impl AnalyticsRecorderState {
+    pub fn started_at(&self) -> NaiveDateTime { self.started_at }
 }
 
 fn open_database(path: &Path) -> Result<Connection, String> {
