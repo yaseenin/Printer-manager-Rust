@@ -297,3 +297,32 @@ tr:hover td { background:#17243a; }
 .alert-settings-popup .paper-printer-settings { margin-top: 12px; padding-top: 8px; border-top: 1px solid #29384e; }
 :root[data-theme="light"] .alert-settings-menu summary { background: #fff; color: #263449; border-color: #cbd5e1; }
 :root[data-theme="light"] .alert-settings-popup { background: #fff; border-color: #cbd5e1; box-shadow: 0 14px 38px rgba(15,23,42,.16); }
+
+
+/* Phase 1: printer list management and per-printer history */
+.printer-list-controls { display:flex; align-items:end; flex-wrap:wrap; gap:14px; margin:0 0 16px; padding:12px 14px; border:1px solid var(--border,#26364d); border-radius:10px; background:var(--panel,#111a2b); }
+.printer-search { display:grid; gap:6px; flex:1 1 280px; color:var(--muted,#8fa0b8); font-size:11px; }
+.printer-search input { width:100%; min-width:220px; padding:9px 11px; border:1px solid #30435e; border-radius:7px; background:#0d1728; color:inherit; font:inherit; }
+.printer-list-controls .sort-control { display:flex; align-items:center; gap:8px; }
+.printer-edit-form { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; margin:14px 0; padding:14px; border:1px solid #30435e; border-radius:9px; background:rgba(8,17,31,.35); }
+.printer-edit-form h3,.printer-edit-form .panel-actions,.printer-edit-form .muted-text { grid-column:1/-1; margin:0; }
+.printer-edit-form label { display:grid; gap:6px; color:var(--muted,#8fa0b8); font-size:11px; }
+.printer-edit-form input { width:100%; box-sizing:border-box; padding:9px 10px; border:1px solid #30435e; border-radius:7px; background:#0d1728; color:inherit; font:inherit; }
+.printer-history-panel { margin:16px 0; padding:14px; border:1px solid #30435e; border-radius:9px; background:rgba(8,17,31,.25); }
+.printer-history-panel .panel-heading { align-items:center; }
+.printer-history-panel h3 { margin:0; }
+.printer-history-charts { display:grid; gap:10px; }
+.history-line-chart { height:130px; padding:8px 4px 0; }
+.history-line-chart svg { width:100%; height:100%; overflow:visible; }
+.history-line-chart line { stroke:#40516a; stroke-width:.7; }
+.history-line-chart polyline { fill:none; stroke:#63a5ff; stroke-width:1.8; vector-effect:non-scaling-stroke; stroke-linecap:round; stroke-linejoin:round; }
+.history-bar-chart { display:flex; align-items:end; gap:4px; height:90px; padding:0 3px; border-bottom:1px solid #40516a; }
+.history-bar-column { display:flex; flex:1 1 0; min-width:0; height:100%; flex-direction:column; align-items:center; justify-content:end; gap:4px; }
+.history-bar-column span { display:block; width:min(100%,24px); min-height:2px; border-radius:3px 3px 0 0; background:#528bd5; }
+.history-bar-column small { color:#8fa0b8; font-size:9px; white-space:nowrap; transform:rotate(-35deg); transform-origin:top center; }
+.history-chart-legend { display:flex; justify-content:space-between; align-items:center; gap:8px; color:#8fa0b8; font-size:10px; }
+.history-chart-legend strong { color:var(--text,#e6edf7); }
+.danger-button { border-color:#8e3b43!important; color:#ff9b9b!important; }
+:root[data-theme="light"] .printer-list-controls,:root[data-theme="light"] .printer-history-panel { background:#fff; border-color:#cbd5e1; }
+:root[data-theme="light"] .printer-search input,:root[data-theme="light"] .printer-edit-form input { background:#fff; color:#263449; border-color:#cbd5e1; }
+@media(max-width:620px){.printer-edit-form{grid-template-columns:1fr}.printer-edit-form h3,.printer-edit-form .panel-actions,.printer-edit-form .muted-text{grid-column:1}.printer-list-controls .sort-control{width:100%;justify-content:space-between}}
