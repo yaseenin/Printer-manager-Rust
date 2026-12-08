@@ -402,6 +402,40 @@ pub fn analytics_report(
     let quietest_hour = hour_totals.iter().enumerate().filter(|(_, value)| **value > 0).min_by_key(|(_, value)| *value);
     let busiest_day = weekday_totals.iter().enumerate().max_by_key(|(_, value)| *value);
     let days_of_week = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+    let occupied_business_slots = weekday_slots.iter()
+        .map(|slots| slots[14..38].iter().filter(|clicks| **clicks > 0).count())
+        .sum::<usize>();
+    let business_hours_utilization = occupied_business_slots as f64 / (7 * 24) as f64 * 100.0;
+    let average_weekday = weekday_totals.iter().sum::<i64>() as f64 / 7.0;
+    let busiest_day_value = busiest_day.map(|(_, clicks)| *clicks).unwrap_or(0);
+    let change_pct = if previous_total > 0 {
+        (total - previous_total) as f64 / previous_total as f64 * 100.0
+    } else { 0.0 };
+    let peak_hour_value = busiest_hour.map(|(hour, _)| *hour).unwrap_or(0);
+    let mut insights = Vec::<String>::new();
+    if average_weekday > 0.0 && busiest_day_value as f64 > average_weekday * 1.3 {
+        if let Some((index, _)) = busiest_day {
+            insights.push(format!("{}s are {:.0}% busier than the weekday average",
+                days_of_week[index], (busiest_day_value as f64 / average_weekday - 1.0) * 100.0));
+        }
+    }
+    if business_hours_utilization < 30.0 {
+        insights.push(format!("Low business-hours usage ({:.0}% utilization) — consider machine consolidation", business_hours_utilization));
+    } else if business_hours_utilization > 80.0 {
+        insights.push(format!("High business-hours utilization ({:.0}%) — additional capacity may be needed", business_hours_utilization));
+    }
+    if change_pct.abs() > 20.0 {
+        insights.push(format!("Print volume {} by {:.0}% compared with the previous period",
+            if change_pct > 0.0 { "increased" } else { "decreased" }, change_pct.abs()));
+    }
+    if (9..=11).contains(&peak_hour_value) {
+        insights.push(format!("Peak usage is in mid-morning ({:02}:00)", peak_hour_value));
+    } else if (14..=16).contains(&peak_hour_value) {
+        insights.push(format!("Peak usage is in mid-afternoon ({:02}:00)", peak_hour_value));
+    } else if peak_hour_value < 7 || peak_hour_value > 19 {
+        insights.push(format!("Unusual peak time detected ({:02}:00), outside normal business hours", peak_hour_value));
+    }
+    if insights.is_empty() { insights.push("No significant patterns detected in the selected period".into()); }
 
     Ok(json!({
         "start_date": start_date,
@@ -417,7 +451,9 @@ pub fn analytics_report(
         "heatmap": {"days":days_of_week,"slots":weekday_slots},
         "peak_hour": busiest_hour.map(|(hour, clicks)| json!({"hour":hour,"clicks":clicks})).unwrap_or(json!({"hour":null,"clicks":0})),
         "quietest_hour": quietest_hour.map(|(hour, clicks)| json!({"hour":hour,"clicks":clicks})).unwrap_or(json!({"hour":null,"clicks":0})),
-        "busiest_day": busiest_day.map(|(index, clicks)| json!({"day":days_of_week[index],"clicks":clicks})).unwrap_or(json!({"day":null,"clicks":0}))
+        "busiest_day": busiest_day.map(|(index, clicks)| json!({"day":days_of_week[index],"clicks":clicks})).unwrap_or(json!({"day":null,"clicks":0})),
+        "business_hours_utilization": business_hours_utilization,
+        "insights": insights
     }))
 }
 
