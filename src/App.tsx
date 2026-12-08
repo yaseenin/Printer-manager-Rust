@@ -27,7 +27,7 @@ type LiveTodayDetail = {
  slots:{time:string;clicks:number}[];
  machines:{machine_id:number;machine_name:string;ip:string;active:number;total:number;slots:{time:string;clicks:number}[]}[];
 };
-ype Report = { machine_id:number; machine_name:string; date:string; prints:number };
+type Report = { machine_id:number; machine_name:string; date:string; prints:number };
 type Consumable = { machine_id:number; code:string; name:string; category:string; last_counter:number; note:string };
 type ConsumableLog = { ts:string; machine_id:number; code:string; name:string; old_counter:number; new_counter:number; yield_used:number; note:string };
 type DbStatus = {primary_exists:boolean;primary_path:string;consumables_exists:boolean;consumables_path:string};
