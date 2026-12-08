@@ -401,3 +401,7 @@ tr:hover td { background:#17243a; }
 :root[data-theme="light"] .report-summary-grid>div,:root[data-theme="light"] .report-visual-panel{background:#fff;border-color:#dce3ed}
 :root[data-theme="light"] .report-summary-grid strong,:root[data-theme="light"] .report-printer-bar>span,:root[data-theme="light"] .report-printer-bar>strong{color:#263247}
 @media(max-width:650px){.report-summary-grid{grid-template-columns:1fr}.report-printer-bar{grid-template-columns:90px minmax(60px,1fr) 62px;gap:7px}.report-month-chart{gap:6px}}
+
+.report-range-presets{display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin:12px 0}
+.report-range-presets>span{font-size:11px;color:var(--muted,#8fa0b8);margin-right:4px}
+@media(max-width:620px){.report-range-presets{gap:5px}.report-range-presets button{padding:7px 9px}}
