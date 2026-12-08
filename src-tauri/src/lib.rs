@@ -65,15 +65,15 @@ struct EngineStatus {
 async fn get_engine_status(
     state: tauri::State<'_, monitoring::MonitoringState>,
     databases: tauri::State<'_, store::DatabasePaths>,
-) -> EngineStatus {
+) -> Result<EngineStatus, String> {
     let monitoring_started = state.snapshot.read().await.running;
-    EngineStatus {
+    Ok(EngineStatus {
         application: "Printer Manager",
         version: env!("CARGO_PKG_VERSION"),
         engine: "Rust",
         monitoring_started,
         database_connected: databases.primary_exists(),
-    }
+    })
 }
 
 /// Inspect an existing SQLite file without modifying it.
