@@ -20,7 +20,7 @@ fn copy_sqlite_database(source: &Path, destination: &Path) -> Result<(), String>
         .map_err(|error| format!("Could not create {}: {error}", destination.display()))?;
     destination_connection.busy_timeout(Duration::from_secs(10))
         .map_err(|error| error.to_string())?;
-    let backup = Backup::new(&source_connection, &mut destination_connection)
+    let mut backup = Backup::new(&source_connection, &mut destination_connection)
         .map_err(|error| format!("Could not initialize SQLite backup for {}: {error}", source.display()))?;
     backup.run_to_completion(128, Duration::from_millis(20), None)
         .map_err(|error| format!("SQLite backup failed for {}: {error}", source.display()))?;
