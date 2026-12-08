@@ -151,7 +151,7 @@ export default function App() {
   }
  },[range,dashboardDays]);
  useEffect(()=>{void refresh();},[refresh]);
- useEffect(()=>{void invoke<typeof backupStatus>("get_database_backup_status").then(setBackupStatus).catch(e=>setError(String(e)));},[]);
+ useEffect(()=>{let cancelled=false;const loadBackupStatus=async()=>{try{const status=await invoke<NonNullable<typeof backupStatus>>("get_database_backup_status");if(!cancelled)setBackupStatus(status);}catch(e){if(!cancelled)setError(String(e));}};void loadBackupStatus();const timer=window.setInterval(()=>void loadBackupStatus(),30000);return()=>{cancelled=true;window.clearInterval(timer);};},[]);
  useEffect(()=>{
   if(section!=="Analytics")return;
   let cancelled=false;
