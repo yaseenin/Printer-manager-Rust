@@ -302,6 +302,19 @@ async fn get_reports_data(databases: tauri::State<'_, store::DatabasePaths>) -> 
     tauri::async_runtime::spawn_blocking(move || store::reports(&paths)).await.map_err(|e| e.to_string())?
 }
 #[tauri::command]
+#[tauri::command]
+async fn get_analytics_report(
+    start_date: String,
+    end_date: String,
+    machine_id: Option<i64>,
+    databases: tauri::State<'_, store::DatabasePaths>,
+) -> Result<serde_json::Value, String> {
+    let paths = databases.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        store::analytics_report(&paths, &start_date, &end_date, machine_id)
+    }).await.map_err(|error| format!("Analytics report worker failed: {error}"))?
+}
+
 async fn get_analytics_daily(days: i64, databases: tauri::State<'_, store::DatabasePaths>) -> Result<serde_json::Value, String> {
     if !(1..=365).contains(&days) { return Err("Analytics range must be between 1 and 365 days".into()); }
     let paths = databases.inner().clone();
@@ -487,6 +500,7 @@ pub fn run() {
             get_printer_history,
             save_printer_icon,
             get_reports_data,
+            get_analytics_report,
             get_analytics_daily,
             get_analytics_heatmap,
             get_analytics_live,
