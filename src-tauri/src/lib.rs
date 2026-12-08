@@ -492,10 +492,9 @@ pub fn run() {
             let quit_item = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
             let separator_one = tauri::menu::PredefinedMenuItem::separator(app)?;
             let separator_two = tauri::menu::PredefinedMenuItem::separator(app)?;
-            let separator_three = tauri::menu::PredefinedMenuItem::separator(app)?;
             let menu = Menu::with_items(app, &[
                 &show_item, &refresh_item, &separator_one, &open_api_item, &open_logs_item,
-                &restart_analytics_item, &separator_two, &quit_item, &separator_three
+                &restart_analytics_item, &separator_two, &quit_item
             ])?;
 
             let tray_image = match app.default_window_icon() {
