@@ -405,3 +405,158 @@ tr:hover td { background:#17243a; }
 .report-range-presets{display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin:12px 0}
 .report-range-presets>span{font-size:11px;color:var(--muted,#8fa0b8);margin-right:4px}
 @media(max-width:620px){.report-range-presets{gap:5px}.report-range-presets button{padding:7px 9px}}
+
+
+/* Printer detail dialog visual polish — presentation only */
+.printer-detail-modal {
+  width: min(860px, 100%);
+  max-height: min(92vh, 980px);
+  padding: 26px;
+  border-radius: 18px;
+  border-color: rgba(112, 145, 187, .34);
+  background: linear-gradient(145deg, #152238 0%, #101827 72%);
+  box-shadow: 0 30px 100px rgba(0,0,0,.58), 0 0 0 1px rgba(255,255,255,.025) inset;
+  scrollbar-width: thin;
+  scrollbar-color: #425574 transparent;
+}
+.modal-backdrop {
+  padding: 28px;
+  background: rgba(3, 8, 18, .78);
+  backdrop-filter: blur(7px);
+}
+.printer-detail-modal > .panel-heading {
+  position: sticky;
+  top: -26px;
+  z-index: 5;
+  margin: -26px -26px 20px;
+  padding: 22px 26px 18px;
+  border-bottom: 1px solid rgba(124, 153, 190, .18);
+  background: rgba(17, 27, 44, .96);
+  backdrop-filter: blur(14px);
+}
+.detail-printer-heading { gap: 16px; }
+.detail-printer-icon {
+  width: 76px;
+  height: 76px;
+  flex-basis: 76px;
+  border-color: #405675;
+  border-radius: 14px;
+  background: linear-gradient(145deg, #1d304b, #101a2b);
+  box-shadow: 0 8px 22px rgba(0,0,0,.2);
+}
+.detail-printer-heading h2 { font-size: 22px!important; letter-spacing: -.35px; }
+.detail-printer-heading .muted-text { margin: 4px 0 10px; font-size: 11px; }
+.detail-printer-heading .secondary-button { margin: 0 6px 4px 0; }
+.printer-detail-modal > .detail-row {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  justify-content: center;
+  gap: 7px;
+  min-height: 66px;
+  margin: 7px 0;
+  padding: 12px 15px;
+  border: 1px solid rgba(112, 145, 187, .2);
+  border-radius: 11px;
+  background: rgba(31, 47, 70, .58);
+}
+.printer-detail-modal > .detail-row span {
+  color: #91a5c1;
+  font-size: 10px;
+  letter-spacing: .45px;
+  text-transform: uppercase;
+}
+.printer-detail-modal > .detail-row strong {
+  color: #edf4ff;
+  font-size: 15px;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+.printer-detail-modal > .detail-row:nth-of-type(3) strong { color: #78b5ff; font-size: 19px; }
+.printer-detail-modal > .detail-section {
+  margin-top: 14px;
+  padding: 15px 16px;
+  border: 1px solid rgba(112, 145, 187, .2);
+  border-radius: 11px;
+  background: rgba(25, 39, 59, .58);
+}
+.printer-detail-modal > .detail-section h4 {
+  margin-bottom: 11px;
+  color: #9eb5d4;
+  font-size: 10px;
+  letter-spacing: .9px;
+}
+.printer-detail-modal > .detail-section p {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0;
+  padding: 8px 0;
+  border-bottom: 1px solid rgba(124, 153, 190, .12);
+  color: #d7e2f1;
+  font-size: 11px;
+}
+.printer-detail-modal > .detail-section p:last-child { border-bottom: 0; }
+.printer-detail-modal > .detail-section:has(p:only-child) p { border: 0; }
+.printer-detail-modal .printer-history-panel {
+  margin: 18px 0;
+  padding: 17px;
+  border-color: rgba(112, 145, 187, .24);
+  border-radius: 13px;
+  background: rgba(9, 17, 30, .42);
+}
+.printer-detail-modal .printer-history-panel h3 { color: #e5eefb; font-size: 15px; }
+.printer-detail-modal .modal-actions {
+  gap: 9px;
+  padding-top: 16px;
+  border-top: 1px solid rgba(124, 153, 190, .18);
+}
+.printer-detail-modal > .muted-text:last-child {
+  margin: 13px 0 0;
+  line-height: 1.6;
+}
+.printer-detail-modal .printer-edit-form {
+  background: rgba(8, 17, 31, .42);
+}
+:root[data-theme="light"] .printer-detail-modal {
+  background: linear-gradient(145deg, #ffffff 0%, #f5f8fc 100%);
+  border-color: #d5dfec;
+}
+:root[data-theme="light"] .printer-detail-modal > .panel-heading {
+  background: rgba(255,255,255,.96);
+  border-bottom-color: #e0e7f0;
+}
+:root[data-theme="light"] .detail-printer-icon {
+  background: linear-gradient(145deg, #f0f5fb, #e7eef8);
+  border-color: #d1ddeb;
+}
+:root[data-theme="light"] .printer-detail-modal > .detail-row,
+:root[data-theme="light"] .printer-detail-modal > .detail-section {
+  background: #fff;
+  border-color: #dce5ef;
+}
+:root[data-theme="light"] .printer-detail-modal > .detail-row span,
+:root[data-theme="light"] .printer-detail-modal > .detail-section h4 { color: #64758c; }
+:root[data-theme="light"] .printer-detail-modal > .detail-row strong,
+:root[data-theme="light"] .printer-detail-modal > .detail-section p,
+:root[data-theme="light"] .printer-detail-modal .printer-history-panel h3 { color: #26364c; }
+:root[data-theme="light"] .printer-detail-modal .printer-history-panel {
+  background: #f8fafd;
+  border-color: #dce5ef;
+}
+:root[data-theme="light"] .printer-detail-modal .modal-actions { border-top-color: #e0e7f0; }
+@media (min-width: 700px) {
+  .printer-detail-modal > .detail-row { display: inline-flex; width: calc(50% - 6px); margin-right: 5px; vertical-align: top; }
+}
+@media (max-width: 650px) {
+  .modal-backdrop { padding: 8px; }
+  .printer-detail-modal { max-height: 96vh; padding: 16px; border-radius: 14px; }
+  .printer-detail-modal > .panel-heading { top: -16px; margin: -16px -16px 16px; padding: 16px; }
+  .detail-printer-heading { align-items: flex-start; gap: 11px; }
+  .detail-printer-icon { width: 58px; height: 58px; flex-basis: 58px; }
+  .detail-printer-heading h2 { font-size: 18px!important; }
+  .printer-detail-modal > .detail-row { width: 100%; margin-right: 0; }
+  .printer-detail-modal .modal-actions { align-items: stretch; }
+  .printer-detail-modal .modal-actions button { flex: 1 1 44%; }
+}
