@@ -39,6 +39,25 @@ fn require_table(conn: &Connection, table: &str) -> Result<(), String> {
     Ok(())
 }
 
+// Match the legacy Python recorder: create its two analytics tables when absent.
+fn init_tables(conn: &Connection) -> Result<(), String> {
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS analytics_30min (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            machine_id INTEGER NOT NULL,
+            ts TEXT NOT NULL,
+            clicks INTEGER NOT NULL,
+            UNIQUE(machine_id, ts)
+        );
+        CREATE TABLE IF NOT EXISTS analytics_baseline (
+            machine_id INTEGER PRIMARY KEY,
+            last_total INTEGER NOT NULL,
+            last_ts TEXT NOT NULL
+        );"
+    ).map_err(|error| format!("Could not initialize analytics tables: {error}"))?;
+    Ok(())
+}
+
 fn validate_schema(conn: &Connection) -> Result<(), String> {
     for table in ["machines", "machine_counters", "analytics_30min", "analytics_baseline"] {
         require_table(conn, table)?;
@@ -196,6 +215,7 @@ fn record_machine(conn: &Connection, machine: &store::ActivePrinter, slot: Naive
 
 fn record_cycle(paths: &store::DatabasePaths) -> Result<(), String> {
     let conn = open_database(&paths.primary)?;
+    init_tables(&conn)?;
     validate_schema(&conn)?;
     let machines = store::active_printers(paths)?;
     let now = Local::now().naive_local();
