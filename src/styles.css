@@ -284,3 +284,16 @@ tr:hover td { background:#17243a; }
 .sidebar-paper-alerts strong { color: #ffbd70; }
 .sidebar-paper-alerts button { justify-self: start; padding: 3px 0 0; border: 0; background: transparent; color: #ffd7a3; cursor: pointer; font: inherit; text-decoration: underline; }
 :root[data-theme="light"] .sidebar-paper-alerts { background: #fff5e8; color: #8a4b13; border-color: #e7b77f; }
+
+
+/* Compact paper-alert preferences popup */
+.alert-settings-menu { position: relative; }
+.alert-settings-menu summary { list-style: none; cursor: pointer; padding: 8px 12px; border: 1px solid #30405a; border-radius: 7px; background: #111a2b; color: #dbe5f2; font-size: 11px; }
+.alert-settings-menu summary::-webkit-details-marker { display: none; }
+.alert-settings-menu summary::after { content: " ▾"; }
+.alert-settings-menu[open] summary { border-color: #5274a5; }
+.alert-settings-popup { position: absolute; z-index: 30; top: calc(100% + 8px); right: 0; width: min(440px, calc(100vw - 48px)); max-height: min(70vh, 620px); overflow-y: auto; padding: 16px; border: 1px solid #30405a; border-radius: 10px; background: #111a2b; box-shadow: 0 14px 38px rgba(0,0,0,.38); }
+.alert-settings-popup .setting-row { padding: 10px 0; }
+.alert-settings-popup .paper-printer-settings { margin-top: 12px; padding-top: 8px; border-top: 1px solid #29384e; }
+:root[data-theme="light"] .alert-settings-menu summary { background: #fff; color: #263449; border-color: #cbd5e1; }
+:root[data-theme="light"] .alert-settings-popup { background: #fff; border-color: #cbd5e1; box-shadow: 0 14px 38px rgba(15,23,42,.16); }
