@@ -266,6 +266,16 @@ async fn reset_consumable(machine_id: i64, code: String, new_counter: i64, note:
     tauri::async_runtime::spawn_blocking(move || consumables::reset(&path, machine_id, &code, new_counter, &note)).await.map_err(|e| e.to_string())?
 }
 #[tauri::command]
+#[tauri::command]
+async fn run_database_write_test(
+    databases: tauri::State<'_, store::DatabasePaths>,
+) -> Result<serde_json::Value, String> {
+    let paths = databases.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || store::database_write_diagnostics(&paths))
+        .await
+        .map_err(|error| format!("Database diagnostics worker failed: {error}"))?
+}
+
 fn get_database_paths(databases: tauri::State<'_, store::DatabasePaths>) -> serde_json::Value {
     store::database_status(databases.inner())
 }
@@ -393,6 +403,7 @@ pub fn run() {
             update_consumable_note,
             reset_consumable,
             get_database_paths,
+            run_database_write_test,
             inspect_sqlite_database,
             ping_printer,
             ping_printers,
