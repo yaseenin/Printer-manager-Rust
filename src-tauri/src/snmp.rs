@@ -392,9 +392,20 @@ fn read_alerts(ip: &str, community: &str) -> (Vec<PrinterAlert>, Vec<String>) {
 pub fn probe_printer(ip: &str) -> Result<PrinterSnmpInfo, String> {
     ip.parse::<std::net::IpAddr>()
         .map_err(|_| format!("Invalid printer IP address: {ip}"))?;
+    let total_impressions = read_counter(ip, DEFAULT_COMMUNITY);
+    probe_printer_with_counter(ip, total_impressions)
+}
+
+/// Complete the detailed SNMP probe using a counter value already read by the
+/// monitoring worker, avoiding a second set of counter requests.
+pub fn probe_printer_with_counter(
+    ip: &str,
+    total_impressions: Option<u64>,
+) -> Result<PrinterSnmpInfo, String> {
+    ip.parse::<std::net::IpAddr>()
+        .map_err(|_| format!("Invalid printer IP address: {ip}"))?;
 
     let community = DEFAULT_COMMUNITY;
-    let total_impressions = read_counter(ip, community);
     let serial_number = read_serial(ip, community);
     let toner = read_toner(ip, community);
     let trays = read_trays(ip, community);
