@@ -298,6 +298,52 @@ pub fn analytics_peak(paths: &DatabasePaths) -> Result<Value, String> {
 }
 
 
+/// Perform a committed write/read-back test in a dedicated diagnostics table,
+/// then report real row counts and the latest timestamps from the printer recorder.
+pub fn database_write_diagnostics(paths: &DatabasePaths) -> Result<Value, String> {
+    let conn = open_existing_database(&paths.primary)?;
+    conn.busy_timeout(std::time::Duration::from_millis(2000))
+        .map_err(|error| format!("Could not configure database timeout: {error}"))?;
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS app_write_diagnostics (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            checked_at TEXT NOT NULL
+        )"
+    ).map_err(|error| format!("Could not prepare diagnostics table: {error}"))?;
+    let checked_at = Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
+    conn.execute(
+        "INSERT INTO app_write_diagnostics (checked_at) VALUES (?1)", [&checked_at],
+    ).map_err(|error| format!("Database write test FAILED: {error}"))?;
+    let test_id = conn.last_insert_rowid();
+    let saved_at: String = conn.query_row(
+        "SELECT checked_at FROM app_write_diagnostics WHERE id=?1",
+        [test_id], |row| row.get(0),
+    ).map_err(|error| format!("Database read-back test FAILED: {error}"))?;
+    let counter_count: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM machine_counters", [], |row| row.get(0)
+    ).map_err(|error| format!("Could not read machine_counters: {error}"))?;
+    let latest_counter: Option<String> = conn.query_row(
+        "SELECT MAX(timestamp) FROM machine_counters", [], |row| row.get(0)
+    ).map_err(|error| format!("Could not read latest counter timestamp: {error}"))?;
+    let analytics_count: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM analytics_30min", [], |row| row.get(0)
+    ).unwrap_or(0);
+    let latest_analytics: Option<String> = conn.query_row(
+        "SELECT MAX(ts) FROM analytics_30min", [], |row| row.get(0)
+    ).unwrap_or(None);
+    let baseline_count: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM analytics_baseline", [], |row| row.get(0)
+    ).unwrap_or(0);
+    Ok(json!({
+        "write_ok": true, "readback_ok": true, "test_id": test_id,
+        "checked_at": saved_at, "database_path": paths.primary.display().to_string(),
+        "database_bytes": std::fs::metadata(&paths.primary).map(|m| m.len()).unwrap_or(0),
+        "counter_rows": counter_count, "latest_counter_at": latest_counter,
+        "analytics_rows": analytics_count, "latest_analytics_at": latest_analytics,
+        "baseline_rows": baseline_count
+    }))
+}
+
 pub fn database_status(paths: &DatabasePaths) -> Value {
     json!({
         "primary_exists": paths.primary_exists(),
