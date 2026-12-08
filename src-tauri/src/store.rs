@@ -576,7 +576,7 @@ pub fn analytics_peak(paths: &DatabasePaths) -> Result<Value, String> {
 /// then report real row counts and the latest timestamps from the printer recorder.
 pub fn database_write_diagnostics(paths: &DatabasePaths) -> Result<Value, String> {
     let conn = open_existing_database(&paths.primary)?;
-    conn.busy_timeout(std::time::Duration::from_millis(2000))
+    conn.busy_timeout(std::time::Duration::from_secs(5))
         .map_err(|error| format!("Could not configure database timeout: {error}"))?;
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS app_write_diagnostics (
@@ -730,7 +730,7 @@ pub fn insert_counter(paths: &DatabasePaths, machine_id: i64, total: u64) -> Res
     let total = i64::try_from(total)
         .map_err(|_| format!("Counter value {total} exceeds SQLite INTEGER range"))?;
     let conn = open_existing_database(&paths.primary)?;
-    conn.busy_timeout(std::time::Duration::from_millis(2000))
+    conn.busy_timeout(std::time::Duration::from_secs(5))
         .map_err(|error| format!("Could not configure counter database timeout: {error}"))?;
     let timestamp = Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
     conn.execute(
