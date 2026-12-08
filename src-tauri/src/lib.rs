@@ -355,8 +355,8 @@ async fn get_analytics_peak(databases: tauri::State<'_, store::DatabasePaths>) -
 }
 #[tauri::command]
 async fn get_consumables_data(databases: tauri::State<'_, store::DatabasePaths>) -> Result<serde_json::Value, String> {
-    let path = databases.consumables.clone();
-    tauri::async_runtime::spawn_blocking(move || consumables::list(&path)).await.map_err(|e| e.to_string())?
+    let paths = databases.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || consumables::list(&paths.consumables, &paths.primary)).await.map_err(|e| e.to_string())?
 }
 #[tauri::command]
 async fn get_consumable_logs(databases: tauri::State<'_, store::DatabasePaths>) -> Result<serde_json::Value, String> {
