@@ -454,8 +454,8 @@ pub fn run() {
             let app_data_dir = app.path().app_data_dir()?;
             let database_paths = store::DatabasePaths::resolve(app_data_dir.clone());
             if let Err(error) = database_backup::apply_pending_restore(&database_paths, &app_data_dir.join("backups")) {
-                tracing::error!("Scheduled database restore failed: {error}");
-                return Err(std::io::Error::other(error).into());
+                tracing::error!("Scheduled database restore failed; the application will continue with the available database files: {error}");
+                let _ = std::fs::remove_file(app_data_dir.join("backups").join("restore_pending.json"));
             }
             tracing::info!(
                 "Primary database: {} (exists: {})",
