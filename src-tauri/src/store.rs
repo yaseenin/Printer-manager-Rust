@@ -272,7 +272,7 @@ pub fn analytics_heatmap(paths: &DatabasePaths, days: i64) -> Result<Value, Stri
     Ok(json!({"days":["Mon","Tue","Wed","Thu","Fri","Sat","Sun"],"slots":matrix}))
 }
 
-pub fn analytics_live(paths: &DatabasePaths) -> Result<Value, String> {
+pub fn analytics_live(paths: &DatabasePaths, app_started_at: NaiveDateTime) -> Result<Value, String> {
     let conn = open_read_only(&paths.primary)?;
     let now = Local::now();
     let today = now.date_naive().format("%Y-%m-%d").to_string();
@@ -287,10 +287,16 @@ pub fn analytics_live(paths: &DatabasePaths) -> Result<Value, String> {
         if ts.len() >= 16 { recorded.insert(ts[11..16].to_string(), json!(clicks)); }
     }
 
+    // Start at the app launch interval for today, or midnight if this is a later day.
+    let start_slot = if app_started_at.date() == now.date_naive() {
+        (app_started_at.hour() * 2 + u32::from(app_started_at.minute() >= 30)) as usize
+    } else {
+        0
+    };
     // Include every elapsed 30-minute slot, even when no printer recorded activity.
     let current_slot = (now.hour() * 2 + u32::from(now.minute() >= 30)) as usize;
     let mut output = serde_json::Map::new();
-    for slot in 0..=current_slot {
+    for slot in start_slot..=current_slot {
         let time = format!("{:02}:{:02}", slot / 2, if slot % 2 == 0 { 0 } else { 30 });
         output.insert(time.clone(), recorded.get(&time).cloned().unwrap_or(json!(0)));
     }
