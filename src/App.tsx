@@ -77,36 +77,51 @@ export default function App() {
  const [theme,setTheme]=useState(localStorage.getItem("pm.theme")||"dark");
  const [reportMachine,setReportMachine]=useState("all"); const [reportFrom,setReportFrom]=useState(""); const [reportTo,setReportTo]=useState(today());
  const [consumableMachine,setConsumableMachine]=useState("all"); const [category,setCategory]=useState("all"); const [consumableView,setConsumableView]=useState<"inventory"|"yield"|"logs">("inventory");
+ const refreshInProgress=useRef(false);
+ const reportsLoading=useRef(false);
  const refresh=useCallback(async()=>{
+  if(refreshInProgress.current)return;
+  refreshInProgress.current=true;
   setBusy(true); setError("");
-  const tasks=await Promise.allSettled([
-   invoke<Dashboard>("get_dashboard_data"),invoke<Printer[]>("get_machine_list"),invoke<Daily>("get_analytics_daily",{days:range}),
-   invoke<{days:string[];slots:number[][]}>("get_analytics_heatmap",{days:range}),invoke<Record<string,number>>("get_analytics_live"),
-   invoke<{hour:number|null;clicks:number}>("get_analytics_peak"),invoke<Report[]>("get_reports_data"),
-   invoke<Consumable[]>("get_consumables_data"),invoke<ConsumableLog[]>("get_consumable_logs"),
-   invoke<DbStatus>("get_database_paths"),invoke<Engine>("get_engine_status"),
-   invoke<{running:boolean;interval_seconds:number;printer_count:number;last_cycle_at?:string;last_error?:string;printers:SnmpItem[]}>("get_snmp_monitoring_status"),
-   invoke<Daily>("get_analytics_daily",{days:dashboardDays})
-  ]);
-  const [d,p,da,h,lv,pk,rp,cs,lg,ds,en,sm,dd]=tasks;
-  const failures:string[]=[];
-  if(d.status==="fulfilled") setDashboard(d.value); else failures.push(String(d.reason));
-  if(p.status==="fulfilled") setPrinters(p.value); else failures.push(String(p.reason));
-  if(da.status==="fulfilled") setDaily(da.value); else failures.push(String(da.reason));
-  if(h.status==="fulfilled") setHeatmap(h.value); else failures.push(String(h.reason));
-  if(lv.status==="fulfilled") setLive(lv.value); else failures.push(String(lv.reason));
-  if(pk.status==="fulfilled") setPeak(pk.value); else failures.push(String(pk.reason));
-  if(rp.status==="fulfilled") setReports(rp.value); else failures.push(String(rp.reason));
-  if(cs.status==="fulfilled") setConsumables(cs.value); else failures.push(String(cs.reason));
-  if(lg.status==="fulfilled") setLogs(lg.value); else failures.push(String(lg.reason));
-  if(ds.status==="fulfilled") setDb(ds.value); else failures.push(String(ds.reason));
-  if(en.status==="fulfilled") setEngine(en.value); else failures.push(String(en.reason));
-  if(sm.status==="fulfilled") setSnmpState(sm.value); else failures.push(String(sm.reason));
-  if(dd.status==="fulfilled") setDashboardDaily(dd.value); else failures.push(String(dd.reason));
-  if(failures.length) setError(failures.join(" · "));
-  setBusy(false);
+  try{
+   const tasks=await Promise.allSettled([
+    invoke<Dashboard>("get_dashboard_data"),invoke<Printer[]>("get_machine_list"),invoke<Daily>("get_analytics_daily",{days:range}),
+    invoke<{days:string[];slots:number[][]}>("get_analytics_heatmap",{days:range}),invoke<Record<string,number>>("get_analytics_live"),
+    invoke<{hour:number|null;clicks:number}>("get_analytics_peak"),
+    invoke<Consumable[]>("get_consumables_data"),invoke<ConsumableLog[]>("get_consumable_logs"),
+    invoke<DbStatus>("get_database_paths"),invoke<Engine>("get_engine_status"),
+    invoke<{running:boolean;interval_seconds:number;printer_count:number;last_cycle_at?:string;last_error?:string;printers:SnmpItem[]}>("get_snmp_monitoring_status"),
+    invoke<Daily>("get_analytics_daily",{days:dashboardDays})
+   ]);
+   const [d,p,da,h,lv,pk,cs,lg,ds,en,sm,dd]=tasks;
+   const failures:string[]=[];
+   if(d.status==="fulfilled") setDashboard(d.value); else failures.push(String(d.reason));
+   if(p.status==="fulfilled") setPrinters(p.value); else failures.push(String(p.reason));
+   if(da.status==="fulfilled") setDaily(da.value); else failures.push(String(da.reason));
+   if(h.status==="fulfilled") setHeatmap(h.value); else failures.push(String(h.reason));
+   if(lv.status==="fulfilled") setLive(lv.value); else failures.push(String(lv.reason));
+   if(pk.status==="fulfilled") setPeak(pk.value); else failures.push(String(pk.reason));
+   if(cs.status==="fulfilled") setConsumables(cs.value); else failures.push(String(cs.reason));
+   if(lg.status==="fulfilled") setLogs(lg.value); else failures.push(String(lg.reason));
+   if(ds.status==="fulfilled") setDb(ds.value); else failures.push(String(ds.reason));
+   if(en.status==="fulfilled") setEngine(en.value); else failures.push(String(en.reason));
+   if(sm.status==="fulfilled") setSnmpState(sm.value); else failures.push(String(sm.reason));
+   if(dd.status==="fulfilled") setDashboardDaily(dd.value); else failures.push(String(dd.reason));
+   if(failures.length) setError(failures.join(" · "));
+  }finally{
+   refreshInProgress.current=false;
+   setBusy(false);
+  }
  },[range,dashboardDays]);
  useEffect(()=>{void refresh();},[refresh]);
+ useEffect(()=>{
+  if(section!=="Reports"||reportsLoading.current)return;
+  reportsLoading.current=true;
+  invoke<Report[]>("get_reports_data")
+   .then(setReports)
+   .catch(error=>setError(String(error)))
+   .finally(()=>{reportsLoading.current=false;});
+ },[section]);
  useEffect(()=>{const timer=window.setInterval(()=>void refresh(),Math.max(10,refreshSeconds)*1000);return()=>window.clearInterval(timer);},[refresh,refreshSeconds]);
  useEffect(()=>{document.documentElement.dataset.theme=theme;localStorage.setItem("pm.theme",theme);},[theme]);
  useEffect(()=>{localStorage.setItem("pm.refreshSeconds",String(refreshSeconds));},[refreshSeconds]);
