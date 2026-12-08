@@ -153,7 +153,13 @@ async fn ping_printers(ips: Vec<String>) -> Vec<Result<ping::PingResult, String>
 /// Read printer counters, serial, toner, trays and status through SNMPv1.
 #[tauri::command]
 async fn snmp_probe_printer(ip: String) -> Result<snmp::PrinterSnmpInfo, String> {
-    tauri::async_runtime::spawn_blocking(move || snmp::probe_printer(&ip))
+    tauri::async_runtime::spawn_blocking(move || {
+        let ping = ping::check_printer(&ip)?;
+        if !ping.online {
+            return Err(format!("SNMP skipped: printer is offline according to ping ({})", ping.method));
+        }
+        snmp::probe_printer(&ip)
+    })
         .await
         .map_err(|error| format!("SNMP worker failed: {error}"))?
 }
@@ -177,6 +183,10 @@ async fn snmp_probe_and_store_printer(
 ) -> Result<SnmpStoredResult, String> {
     let paths = databases.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
+        let ping = ping::check_printer(&ip)?;
+        if !ping.online {
+            return Err(format!("SNMP skipped: printer is offline according to ping ({})", ping.method));
+        }
         let info = snmp::probe_printer(&ip)?;
         let mut serial_saved = false;
         let mut serial_message = None;
@@ -200,7 +210,10 @@ async fn snmp_probe_and_store_printer(
 #[tauri::command]
 async fn snmp_get_value(ip: String, oid: String) -> Option<String> {
     tauri::async_runtime::spawn_blocking(move || {
-        snmp::snmp_get_one(&ip, &oid, "public", 1_000, 1)
+        match ping::check_printer(&ip) {
+            Ok(status) if status.online => snmp::snmp_get_one(&ip, &oid, "public", 1_000, 1),
+            _ => None,
+        }
     })
     .await
     .ok()
