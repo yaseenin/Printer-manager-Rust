@@ -72,7 +72,7 @@ fn parse_oid(oid: &str) -> Result<Oid<'static>, String> {
                 .map_err(|_| format!("Invalid OID component in {oid}"))
         })
         .collect::<Result<Vec<_>, _>>()?;
-    Oid::from(&parts).map_err(|error| format!("Invalid OID {oid}: {error}"))
+    Oid::from(&parts).map_err(|error| format!("Invalid OID {oid}: {error:?}"))
 }
 
 fn value_to_string(value: &Value<'_>) -> Option<String> {
