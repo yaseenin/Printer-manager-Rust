@@ -31,7 +31,7 @@ fn copy_sqlite_database(source: &Path, destination: &Path) -> Result<(), String>
     }
     drop(destination_connection);
     drop(source_connection);
-    fs::File::open(destination)
+    fs::OpenOptions::new().write(true).open(destination)
         .and_then(|file| file.sync_all())
         .map_err(|error| format!("Could not flush completed backup {} to disk: {error}", destination.display()))?;
     Ok(())
@@ -81,7 +81,7 @@ fn create_backup(paths: &DatabasePaths, root: &Path) -> Result<Value, String> {
             "primary_bytes": primary_bytes,
             "consumables_bytes": consumables_bytes
         })).map_err(|e| e.to_string())?).map_err(|e| format!("Could not write backup metadata: {e}"))?;
-        fs::File::open(temp_dir.join("backup_info.json"))
+        fs::OpenOptions::new().write(true).open(temp_dir.join("backup_info.json"))
             .and_then(|file| file.sync_all())
             .map_err(|error| format!("Could not flush backup metadata to disk: {error}"))?;
 
@@ -232,7 +232,7 @@ fn restore_one(source: &Path, target: &Path, suffix: &str) -> Result<(PathBuf, P
     let staged = parent.join(format!(".{file_name}.{suffix}.pending"));
     if staged.exists() { fs::remove_file(&staged).map_err(|e| e.to_string())?; }
     fs::copy(source, &staged).map_err(|error| format!("Could not stage {}: {error}", target.display()))?;
-    fs::File::open(&staged)
+    fs::OpenOptions::new().write(true).open(&staged)
         .and_then(|file| file.sync_all())
         .map_err(|error| format!("Could not flush staged restore database {}: {error}", staged.display()))?;
     verify_sqlite_file(&staged)?;
