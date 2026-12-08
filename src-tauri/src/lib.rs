@@ -303,9 +303,14 @@ pub fn run() {
             let quit_item = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&show_item, &quit_item])?;
 
-            let tray_image = app.default_window_icon()
-                .cloned()
-                .unwrap_or_else(fallback_tray_icon);
+            let tray_image = match app.default_window_icon() {
+                Some(icon) => tauri::image::Image::new_owned(
+                    icon.rgba().to_vec(),
+                    icon.width(),
+                    icon.height(),
+                ),
+                None => fallback_tray_icon(),
+            };
             let tray_builder = TrayIconBuilder::new()
                 .icon(tray_image)
                 .menu(&menu)
