@@ -452,6 +452,72 @@ pub fn analytics_live(paths: &DatabasePaths, app_started_at: NaiveDateTime) -> R
     Ok(Value::Object(output))
 }
 
+/// Return today's zero-filled 30-minute activity per printer, starting at the
+/// persisted application opening interval. This is read-only.
+pub fn analytics_live_detail(paths: &DatabasePaths, app_started_at: NaiveDateTime) -> Result<Value, String> {
+    let conn = open_read_only(&paths.primary)?;
+    let now = Local::now();
+    let today = now.date_naive();
+    let start_slot = if app_started_at.date() == today {
+        (app_started_at.hour() * 2 + u32::from(app_started_at.minute() >= 30)) as usize
+    } else {
+        0
+    };
+    let current_slot = (now.hour() * 2 + u32::from(now.minute() >= 30)) as usize;
+    let mut totals = vec![0_i64; 48];
+    let mut per_machine = std::collections::HashMap::<i64, Vec<i64>>::new();
+    let today_prefix = today.format("%Y-%m-%d").to_string();
+    let mut stmt = conn.prepare(
+        "SELECT machine_id,ts,clicks FROM analytics_30min
+         WHERE ts>=?1 AND ts<?2 ORDER BY ts,machine_id"
+    ).map_err(|error| error.to_string())?;
+    let start_ts = today.and_hms_opt(0, 0, 0).unwrap().format("%Y-%m-%d %H:%M:%S").to_string();
+    let end_ts = (today + Duration::days(1)).and_hms_opt(0, 0, 0).unwrap()
+        .format("%Y-%m-%d %H:%M:%S").to_string();
+    let rows = stmt.query_map(rusqlite::params![start_ts, end_ts], |row| {
+        Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?, row.get::<_, i64>(2)?))
+    }).map_err(|error| error.to_string())?;
+    for row in rows {
+        let (machine_id, timestamp, clicks) = row.map_err(|error| error.to_string())?;
+        if !timestamp.starts_with(&today_prefix) { continue; }
+        let Ok(dt) = NaiveDateTime::parse_from_str(&timestamp, "%Y-%m-%d %H:%M:%S") else { continue };
+        let slot = (dt.hour() * 2 + u32::from(dt.minute() >= 30)) as usize;
+        if slot >= start_slot && slot <= current_slot {
+            totals[slot] += clicks;
+            per_machine.entry(machine_id).or_insert_with(|| vec![0_i64; 48])[slot] += clicks;
+        }
+    }
+
+    let slot_rows = |values: &[i64]| -> Vec<Value> {
+        (start_slot..=current_slot).map(|slot| json!({
+            "time": format!("{:02}:{:02}", slot / 2, if slot % 2 == 0 { 0 } else { 30 }),
+            "clicks": values[slot]
+        })).collect()
+    };
+    let machines = machines(&conn)?;
+    let machine_rows = machines.iter().map(|machine| {
+        let id = machine["id"].as_i64().unwrap_or_default();
+        let values = per_machine.remove(&id).unwrap_or_else(|| vec![0_i64; 48]);
+        json!({
+            "machine_id": id,
+            "machine_name": machine["name"],
+            "ip": machine["ip"],
+            "active": machine["active"],
+            "total": values.iter().sum::<i64>(),
+            "slots": slot_rows(&values)
+        })
+    }).collect::<Vec<_>>();
+
+    Ok(json!({
+        "date": today_prefix,
+        "start_slot": start_slot,
+        "end_slot": current_slot,
+        "total": totals.iter().sum::<i64>(),
+        "slots": slot_rows(&totals),
+        "machines": machine_rows
+    }))
+}
+
 pub fn analytics_peak(paths: &DatabasePaths) -> Result<Value, String> {
     let conn = open_read_only(&paths.primary)?;
     let row: Option<(String, i64)> = conn.query_row(
