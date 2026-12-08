@@ -143,7 +143,7 @@ pub async fn start_monitoring(
         };
     }
 
-    let task = tauri::async_runtime::spawn(async move {
+    let task = tokio::spawn(async move {
         let mut ticker = interval(Duration::from_secs(interval_seconds));
         loop {
             tokio::select! {
@@ -219,6 +219,6 @@ pub async fn stop_monitoring(
 #[tauri::command]
 pub async fn get_monitoring_status(
     state: State<'_, MonitoringState>,
-) -> MonitoringSnapshot {
-    state.snapshot.read().await.clone()
+) -> Result<MonitoringSnapshot, String> {
+    Ok(state.snapshot.read().await.clone())
 }
