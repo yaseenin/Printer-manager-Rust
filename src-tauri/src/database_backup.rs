@@ -31,6 +31,9 @@ fn copy_sqlite_database(source: &Path, destination: &Path) -> Result<(), String>
     }
     drop(destination_connection);
     drop(source_connection);
+    fs::File::open(destination)
+        .and_then(|file| file.sync_all())
+        .map_err(|error| format!("Could not flush completed backup {} to disk: {error}", destination.display()))?;
     Ok(())
 }
 
@@ -78,6 +81,9 @@ fn create_backup(paths: &DatabasePaths, root: &Path) -> Result<Value, String> {
             "primary_bytes": primary_bytes,
             "consumables_bytes": consumables_bytes
         })).map_err(|e| e.to_string())?).map_err(|e| format!("Could not write backup metadata: {e}"))?;
+        fs::File::open(temp_dir.join("backup_info.json"))
+            .and_then(|file| file.sync_all())
+            .map_err(|error| format!("Could not flush backup metadata to disk: {error}"))?;
 
         if final_dir.exists() {
             fs::rename(&final_dir, &previous_dir)
@@ -210,8 +216,12 @@ pub fn schedule_restore(root: &Path, backup_id: &str) -> Result<Value, String> {
     verify_sqlite_file(&source.join("printshop_v14.db"))?;
     verify_sqlite_file(&source.join("consumables.db"))?;
     let pending = json!({"backup_id":id,"scheduled_at":Local::now().format("%Y-%m-%d %H:%M:%S").to_string()});
-    fs::write(root.join("restore_pending.json"), serde_json::to_vec_pretty(&pending).map_err(|e|e.to_string())?)
+    let pending_path = root.join("restore_pending.json");
+    fs::write(&pending_path, serde_json::to_vec_pretty(&pending).map_err(|e|e.to_string())?)
         .map_err(|error| format!("Could not schedule database restore: {error}"))?;
+    fs::File::open(&pending_path)
+        .and_then(|file| file.sync_all())
+        .map_err(|error| format!("Could not flush scheduled restore request to disk: {error}"))?;
     Ok(json!({"success":true,"backup_id":id,"restart_required":true}))
 }
 
@@ -222,6 +232,9 @@ fn restore_one(source: &Path, target: &Path, suffix: &str) -> Result<(PathBuf, P
     let staged = parent.join(format!(".{file_name}.{suffix}.pending"));
     if staged.exists() { fs::remove_file(&staged).map_err(|e| e.to_string())?; }
     fs::copy(source, &staged).map_err(|error| format!("Could not stage {}: {error}", target.display()))?;
+    fs::File::open(&staged)
+        .and_then(|file| file.sync_all())
+        .map_err(|error| format!("Could not flush staged restore database {}: {error}", staged.display()))?;
     verify_sqlite_file(&staged)?;
     Ok((staged, target.to_path_buf()))
 }
