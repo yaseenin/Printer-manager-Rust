@@ -1,4 +1,4 @@
-use chrono::{Local, NaiveDate};
+use chrono::Local;
 use rusqlite::{backup::Backup, Connection, OpenFlags};
 use serde_json::{json, Value};
 use std::{
@@ -24,8 +24,11 @@ fn copy_sqlite_database(source: &Path, destination: &Path) -> Result<(), String>
         .map_err(|error| format!("Could not initialize SQLite backup for {}: {error}", source.display()))?;
     backup.run_to_completion(128, Duration::from_millis(20), None)
         .map_err(|error| format!("SQLite backup failed for {}: {error}", source.display()))?;
-    destination_connection.execute_batch("PRAGMA integrity_check;")
+    let integrity: String = destination_connection.query_row("PRAGMA integrity_check", [], |row| row.get(0))
         .map_err(|error| format!("Could not verify backup {}: {error}", destination.display()))?;
+    if integrity != "ok" {
+        return Err(format!("Backup integrity check failed for {}: {integrity}", destination.display()));
+    }
     drop(destination_connection);
     drop(source_connection);
     Ok(())
