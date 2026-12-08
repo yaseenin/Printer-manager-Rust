@@ -1,4 +1,4 @@
-use chrono::Local;
+use chrono::{Local, NaiveDate};
 use rusqlite::{backup::Backup, Connection, OpenFlags};
 use serde_json::{json, Value};
 use std::{
@@ -158,4 +158,137 @@ pub fn start_daily_backup(paths: DatabasePaths, root: PathBuf) {
             }
         }
     });
+}
+
+
+fn verify_sqlite_file(path: &Path) -> Result<(), String> {
+    let connection = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .map_err(|error| format!("Could not open restore database {}: {error}", path.display()))?;
+    let integrity: String = connection.query_row("PRAGMA integrity_check", [], |row| row.get(0))
+        .map_err(|error| format!("Could not verify restore database {}: {error}", path.display()))?;
+    if integrity != "ok" {
+        return Err(format!("Restore database integrity check failed for {}: {integrity}", path.display()));
+    }
+    Ok(())
+}
+
+pub fn list_backups(root: &Path) -> Value {
+    let mut backups = Vec::new();
+    if let Ok(entries) = fs::read_dir(root) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_dir() || !backup_set_complete(&path) { continue; }
+            let id = match path.file_name().and_then(|name| name.to_str()) {
+                Some(name) if NaiveDate::parse_from_str(name, "%Y-%m-%d").is_ok() => name.to_string(),
+                _ => continue,
+            };
+            let metadata = fs::read(path.join("backup_info.json")).ok()
+                .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+                .unwrap_or_else(|| json!({}));
+            let primary_bytes = fs::metadata(path.join("printshop_v14.db")).map(|meta| meta.len()).unwrap_or(0);
+            let consumables_bytes = fs::metadata(path.join("consumables.db")).map(|meta| meta.len()).unwrap_or(0);
+            backups.push(json!({
+                "id": id,
+                "created_at": metadata.get("created_at").and_then(Value::as_str).unwrap_or("Unknown"),
+                "primary_bytes": primary_bytes,
+                "consumables_bytes": consumables_bytes
+            }));
+        }
+    }
+    backups.sort_by(|a,b| b["id"].as_str().cmp(&a["id"].as_str()));
+    json!({"backups":backups})
+}
+
+pub fn schedule_restore(root: &Path, backup_id: &str) -> Result<Value, String> {
+    let date = NaiveDate::parse_from_str(backup_id, "%Y-%m-%d")
+        .map_err(|_| "Invalid backup date.".to_string())?;
+    let id = date.format("%Y-%m-%d").to_string();
+    let source = root.join(&id);
+    if !backup_set_complete(&source) {
+        return Err("The selected backup is incomplete. Both database files are required.".to_string());
+    }
+    verify_sqlite_file(&source.join("printshop_v14.db"))?;
+    verify_sqlite_file(&source.join("consumables.db"))?;
+    let pending = json!({"backup_id":id,"scheduled_at":Local::now().format("%Y-%m-%d %H:%M:%S").to_string()});
+    fs::write(root.join("restore_pending.json"), serde_json::to_vec_pretty(&pending).map_err(|e|e.to_string())?)
+        .map_err(|error| format!("Could not schedule database restore: {error}"))?;
+    Ok(json!({"success":true,"backup_id":id,"restart_required":true}))
+}
+
+fn restore_one(source: &Path, target: &Path, suffix: &str) -> Result<(PathBuf, PathBuf), String> {
+    let parent = target.parent().ok_or_else(|| format!("Database path has no parent: {}", target.display()))?;
+    fs::create_dir_all(parent).map_err(|error| format!("Could not access database directory: {error}"))?;
+    let file_name = target.file_name().ok_or_else(|| "Invalid database filename".to_string())?.to_string_lossy();
+    let staged = parent.join(format!(".{file_name}.{suffix}.pending"));
+    if staged.exists() { fs::remove_file(&staged).map_err(|e| e.to_string())?; }
+    fs::copy(source, &staged).map_err(|error| format!("Could not stage {}: {error}", target.display()))?;
+    verify_sqlite_file(&staged)?;
+    Ok((staged, target.to_path_buf()))
+}
+
+pub fn apply_pending_restore(paths: &DatabasePaths, root: &Path) -> Result<bool, String> {
+    let pending_path = root.join("restore_pending.json");
+    if !pending_path.is_file() { return Ok(false); }
+    let pending: Value = serde_json::from_slice(&fs::read(&pending_path).map_err(|e|e.to_string())?)
+        .map_err(|e| format!("Restore request is invalid: {e}"))?;
+    let backup_id = pending.get("backup_id").and_then(Value::as_str)
+        .ok_or_else(|| "Restore request has no backup date.".to_string())?;
+    let date = NaiveDate::parse_from_str(backup_id, "%Y-%m-%d")
+        .map_err(|_| "Restore request contains an invalid backup date.".to_string())?;
+    let backup_dir = root.join(date.format("%Y-%m-%d").to_string());
+    if !backup_set_complete(&backup_dir) { return Err("Scheduled restore backup is incomplete.".to_string()); }
+
+    let stamp = Local::now().format("%Y%m%d%H%M%S").to_string();
+    let (staged_primary, target_primary) = restore_one(&backup_dir.join("printshop_v14.db"), &paths.primary, &stamp)?;
+    let (staged_consumables, target_consumables) = match restore_one(&backup_dir.join("consumables.db"), &paths.consumables, &stamp) {
+        Ok(value) => value,
+        Err(error) => { let _ = fs::remove_file(&staged_primary); return Err(error); }
+    };
+    let rollback_primary = target_primary.with_extension(format!("db.pre-restore-{stamp}"));
+    let rollback_consumables = target_consumables.with_extension(format!("db.pre-restore-{stamp}"));
+    let had_primary = target_primary.exists();
+    let had_consumables = target_consumables.exists();
+
+    let operation = (|| -> Result<(), String> {
+        if had_primary { fs::rename(&target_primary, &rollback_primary).map_err(|e| format!("Could not preserve current primary database: {e}"))?; }
+        if had_consumables {
+            if let Err(error) = fs::rename(&target_consumables, &rollback_consumables) {
+                if had_primary { let _ = fs::rename(&rollback_primary, &target_primary); }
+                return Err(format!("Could not preserve current consumables database: {error}"));
+            }
+        }
+        if let Err(error) = fs::rename(&staged_primary, &target_primary) {
+            if had_primary { let _ = fs::rename(&rollback_primary, &target_primary); }
+            if had_consumables { let _ = fs::rename(&rollback_consumables, &target_consumables); }
+            return Err(format!("Could not install restored primary database: {error}"));
+        }
+        if let Err(error) = fs::rename(&staged_consumables, &target_consumables) {
+            let _ = fs::remove_file(&target_primary);
+            if had_primary { let _ = fs::rename(&rollback_primary, &target_primary); }
+            if had_consumables { let _ = fs::rename(&rollback_consumables, &target_consumables); }
+            return Err(format!("Could not install restored consumables database: {error}"));
+        }
+        Ok(())
+    })();
+
+    if let Err(error) = operation {
+        let _ = fs::remove_file(&staged_primary);
+        let _ = fs::remove_file(&staged_consumables);
+        return Err(error);
+    }
+
+    for target in [&target_primary, &target_consumables] {
+        let _ = fs::remove_file(target.with_extension("db-wal"));
+        let _ = fs::remove_file(target.with_extension("db-shm"));
+    }
+    let _ = fs::remove_file(pending_path);
+    let _ = fs::write(root.join("restore_last_result.json"), serde_json::to_vec_pretty(&json!({
+        "success":true,
+        "backup_id":backup_id,
+        "restored_at":Local::now().format("%Y-%m-%d %H:%M:%S").to_string(),
+        "rollback_primary":rollback_primary.display().to_string(),
+        "rollback_consumables":rollback_consumables.display().to_string()
+    })).unwrap_or_default());
+    tracing::info!("Database restore from backup {backup_id} completed. Previous databases retained as rollback files.");
+    Ok(true)
 }
