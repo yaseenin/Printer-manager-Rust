@@ -12,7 +12,7 @@ mod store;
 use serde::Serialize;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{Manager, WindowEvent};
+use tauri::{Emitter, Manager, WindowEvent};
 use tracing_appender::non_blocking::WorkerGuard;
 use tracing_subscriber::EnvFilter;
 
@@ -484,9 +484,19 @@ pub fn run() {
                 .map_err(std::io::Error::other)?;
             app.manage(api_server);
 
-            let show_item = MenuItem::with_id(app, "show", "Open Printer Manager", true, None::<&str>)?;
+            let show_item = MenuItem::with_id(app, "show", "Show App", true, None::<&str>)?;
+            let refresh_item = MenuItem::with_id(app, "refresh", "Refresh Printers", true, None::<&str>)?;
+            let open_api_item = MenuItem::with_id(app, "open_api", "Open Web API", true, None::<&str>)?;
+            let open_logs_item = MenuItem::with_id(app, "open_logs", "Open Logs Folder", true, None::<&str>)?;
+            let restart_analytics_item = MenuItem::with_id(app, "restart_analytics", "Restart Analytics", true, None::<&str>)?;
             let quit_item = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&show_item, &quit_item])?;
+            let separator_one = tauri::menu::PredefinedMenuItem::separator(app)?;
+            let separator_two = tauri::menu::PredefinedMenuItem::separator(app)?;
+            let separator_three = tauri::menu::PredefinedMenuItem::separator(app)?;
+            let menu = Menu::with_items(app, &[
+                &show_item, &refresh_item, &separator_one, &open_api_item, &open_logs_item,
+                &restart_analytics_item, &separator_two, &quit_item, &separator_three
+            ])?;
 
             let tray_image = match app.default_window_icon() {
                 Some(icon) => tauri::image::Image::new_owned(
@@ -507,6 +517,53 @@ pub fn run() {
                             let _ = window.unminimize();
                             let _ = window.set_focus();
                         }
+                    }
+                    "refresh" => {
+                        if let Err(error) = app.emit("tray-refresh", ()) {
+                            tracing::error!("Could not request printer refresh from tray: {error}");
+                        }
+                    }
+                    "open_api" => {
+                        #[cfg(target_os = "windows")]
+                        let result = std::process::Command::new("cmd").args(["/C", "start", "", "http://127.0.0.1:5000"]).spawn();
+                        #[cfg(target_os = "macos")]
+                        let result = std::process::Command::new("open").arg("http://127.0.0.1:5000").spawn();
+                        #[cfg(all(unix, not(target_os = "macos")))]
+                        let result = std::process::Command::new("xdg-open").arg("http://127.0.0.1:5000").spawn();
+                        if let Err(error) = result {
+                            tracing::error!("Could not open local Web API: {error}");
+                        }
+                    }
+                    "open_logs" => {
+                        match app.path().app_log_dir() {
+                            Ok(path) => {
+                                #[cfg(target_os = "windows")]
+                                let result = std::process::Command::new("explorer").arg(&path).spawn();
+                                #[cfg(target_os = "macos")]
+                                let result = std::process::Command::new("open").arg(&path).spawn();
+                                #[cfg(all(unix, not(target_os = "macos")))]
+                                let result = std::process::Command::new("xdg-open").arg(&path).spawn();
+                                if let Err(error) = result {
+                                    tracing::error!("Could not open logs folder: {error}");
+                                }
+                            }
+                            Err(error) => tracing::error!("Could not locate logs folder: {error}"),
+                        }
+                    }
+                    "restart_analytics" => {
+                        let state = app.state::<analytics_recorder::AnalyticsRecorderState>();
+                        let paths = app.state::<store::DatabasePaths>().inner().clone();
+                        tauri::async_runtime::block_on(async {
+                            if let Err(error) = analytics_recorder::stop(state.inner()).await {
+                                tracing::error!("Could not stop analytics recorder: {error}");
+                                return;
+                            }
+                            if let Err(error) = analytics_recorder::start(paths, state.inner()).await {
+                                tracing::error!("Could not restart analytics recorder: {error}");
+                            } else {
+                                tracing::info!("Analytics recorder restarted from system tray");
+                            }
+                        });
                     }
                     "quit" => app.exit(0),
                     _ => {}
