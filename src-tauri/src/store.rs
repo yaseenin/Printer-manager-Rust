@@ -437,6 +437,10 @@ pub fn save_printer_icon(paths: &DatabasePaths, machine_id: i64, data_url: &str)
     let temporary = directory.join(format!("{machine_id}.{extension}.tmp"));
     std::fs::write(&temporary, &bytes)
         .map_err(|error| format!("Could not save printer icon: {error}"))?;
+    if destination.exists() {
+        std::fs::remove_file(&destination)
+            .map_err(|error| format!("Could not replace previous printer icon: {error}"))?;
+    }
     std::fs::rename(&temporary, &destination)
         .map_err(|error| format!("Could not finalize printer icon: {error}"))?;
     for other in ["png", "jpg", "jpeg", "webp"] {
