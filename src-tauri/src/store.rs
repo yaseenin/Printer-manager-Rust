@@ -66,8 +66,13 @@ fn open_existing_database(path: &Path) -> Result<Connection, String> {
     if !path.is_file() {
         return Err(format!("Database file not found: {}", path.display()));
     }
-    Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX)
-        .map_err(|error| format!("Could not open {}: {error}", path.display()))
+    let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX)
+        .map_err(|error| format!("Could not open {}: {error}", path.display()))?;
+    conn.busy_timeout(std::time::Duration::from_secs(5))
+        .map_err(|error| format!("Could not configure database busy timeout: {error}"))?;
+    conn.execute_batch("PRAGMA synchronous=FULL;")
+        .map_err(|error| format!("Could not enable full SQLite write durability: {error}"))?;
+    Ok(conn)
 }
 
 fn has_column(conn: &Connection, table: &str, column: &str) -> Result<bool, String> {
