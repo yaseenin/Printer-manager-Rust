@@ -486,6 +486,55 @@ pub fn insert_counter(paths: &DatabasePaths, machine_id: i64, total: u64) -> Res
 
 /// Insert a printer using the legacy machines table columns.
 /// Optional serial storage is handled without changing the existing schema.
+pub fn update_machine(
+    paths: &DatabasePaths,
+    machine_id: i64,
+    name: &str,
+    ip: &str,
+    brand: &str,
+    model: &str,
+) -> Result<(), String> {
+    let name = name.trim();
+    let ip = ip.trim();
+    if name.is_empty() { return Err("Printer name is required".into()); }
+    if ip.is_empty() { return Err("Printer IP address is required".into()); }
+    ip.parse::<std::net::IpAddr>().map_err(|_| "Enter a valid printer IP address".to_string())?;
+
+    let conn = open_existing_database(&paths.primary)?;
+    let changed = conn.execute(
+        "UPDATE machines SET name=?1, ip=?2, brand=?3, model=?4 WHERE id=?5",
+        rusqlite::params![name, ip, brand.trim(), model.trim(), machine_id],
+    ).map_err(|error| format!("Could not update printer: {error}"))?;
+    if changed == 0 { return Err(format!("Printer ID {machine_id} was not found")); }
+    Ok(())
+}
+
+pub fn deactivate_machine(paths: &DatabasePaths, machine_id: i64) -> Result<(), String> {
+    let conn = open_existing_database(&paths.primary)?;
+    if !has_column(&conn, "machines", "active")? {
+        return Err("The existing machines table has no active column; printer was not changed.".into());
+    }
+    let changed = conn.execute(
+        "UPDATE machines SET active=0 WHERE id=?1",
+        [machine_id],
+    ).map_err(|error| format!("Could not deactivate printer: {error}"))?;
+    if changed == 0 { return Err(format!("Printer ID {machine_id} was not found")); }
+    Ok(())
+}
+
+pub fn machine_history(paths: &DatabasePaths, machine_id: i64, days: i64) -> Result<Value, String> {
+    if !(1..=365).contains(&days) { return Err("Printer history range must be between 1 and 365 days".into()); }
+    let conn = open_read_only(&paths.primary)?;
+    let exists: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM machines WHERE id=?1)",
+        [machine_id],
+        |row| row.get(0),
+    ).map_err(|error| error.to_string())?;
+    if !exists { return Err(format!("Printer ID {machine_id} was not found")); }
+    let rows = daily_rows(&conn, machine_id, days)?;
+    Ok(json!({"machine_id":machine_id,"range_days":days,"data":rows.into_iter().map(|(date,clicks)| json!({"date":date,"clicks":clicks})).collect::<Vec<_>>()}))
+}
+
 pub fn insert_machine(
     paths: &DatabasePaths,
     name: &str,
