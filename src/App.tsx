@@ -157,7 +157,8 @@ export default function App() {
   const dataUrl=await new Promise<string>((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>typeof reader.result==="string"?resolve(reader.result):reject(new Error("Could not read selected image"));reader.onerror=()=>reject(new Error("Could not read selected image"));reader.readAsDataURL(file);});
   await invoke("save_printer_icon",{machineId,dataUrl});
   await refresh();
-  if(selectedPrinter?.id===machineId)setSelectedPrinter(current=>current?{...current,icon:dataUrl}:current);
+  setPrinters(current=>current.map(printer=>printer.id===machineId?{...printer,icon:dataUrl}:printer));
+  setSelectedPrinter(current=>current?.id===machineId?{...current,icon:dataUrl}:current);
  }
  function handlePrinterIconSelection(file:File|null){
   if(!file)return;
