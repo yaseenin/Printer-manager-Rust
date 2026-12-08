@@ -1,4 +1,4 @@
-use chrono::{Datelike, Duration, Local, NaiveDateTime, Timelike};
+use chrono::{Datelike, Duration, Local, NaiveDate, NaiveDateTime, Timelike};
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -270,6 +270,155 @@ pub fn analytics_heatmap(paths: &DatabasePaths, days: i64) -> Result<Value, Stri
         }
     }
     Ok(json!({"days":["Mon","Tue","Wed","Thu","Fri","Sat","Sun"],"slots":matrix}))
+}
+
+/// Return the complete analytics dataset for an inclusive calendar-date range.
+/// Reads analytics_30min only; it does not alter counters, baselines or recorder data.
+pub fn analytics_report(
+    paths: &DatabasePaths,
+    start_date: &str,
+    end_date: &str,
+    machine_id: Option<i64>,
+) -> Result<Value, String> {
+    let start = NaiveDate::parse_from_str(start_date, "%Y-%m-%d")
+        .map_err(|_| "Start date must use YYYY-MM-DD format".to_string())?;
+    let end = NaiveDate::parse_from_str(end_date, "%Y-%m-%d")
+        .map_err(|_| "End date must use YYYY-MM-DD format".to_string())?;
+    if end < start {
+        return Err("End date must be the same as or later than start date".into());
+    }
+    let days = (end - start).num_days() + 1;
+    if !(1..=3650).contains(&days) {
+        return Err("Analytics date range must be between 1 and 3650 days".into());
+    }
+
+    let start_ts = start.and_hms_opt(0, 0, 0).unwrap().format("%Y-%m-%d %H:%M:%S").to_string();
+    let end_exclusive = (end + Duration::days(1)).and_hms_opt(0, 0, 0).unwrap()
+        .format("%Y-%m-%d %H:%M:%S").to_string();
+    let previous_start = (start - Duration::days(days)).and_hms_opt(0, 0, 0).unwrap()
+        .format("%Y-%m-%d %H:%M:%S").to_string();
+
+    let conn = open_read_only(&paths.primary)?;
+    let all_machines = machines(&conn)?;
+    let machine_names = all_machines.iter().map(|machine| (
+        machine["id"].as_i64().unwrap_or_default(),
+        machine["name"].as_str().unwrap_or("Unnamed printer").to_string()
+    )).collect::<std::collections::HashMap<_, _>>();
+
+    let read_rows = |from: &str, to: &str| -> Result<Vec<(i64, String, i64)>, String> {
+        let mut stmt = conn.prepare(
+            "SELECT machine_id,ts,clicks FROM analytics_30min
+             WHERE ts>=?1 AND ts<?2 ORDER BY ts,machine_id"
+        ).map_err(|error| error.to_string())?;
+        let rows = stmt.query_map(rusqlite::params![from, to], |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?, row.get::<_, i64>(2)?))
+        }).map_err(|error| error.to_string())?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(|error| error.to_string())
+    };
+
+    let all_rows = read_rows(&start_ts, &end_exclusive)?;
+    let selected_rows = all_rows.iter()
+        .filter(|(id, _, _)| machine_id.map(|selected| selected == *id).unwrap_or(true))
+        .cloned().collect::<Vec<_>>();
+    let previous_rows = read_rows(&previous_start, &start_ts)?;
+    let previous_total = previous_rows.iter()
+        .filter(|(id, _, _)| machine_id.map(|selected| selected == *id).unwrap_or(true))
+        .map(|(_, _, clicks)| *clicks).sum::<i64>();
+
+    let mut daily = std::collections::BTreeMap::<String, i64>::new();
+    let mut daily_slots = std::collections::BTreeMap::<String, Vec<i64>>::new();
+    let mut weekday_slots = vec![vec![0_i64; 48]; 7];
+    let mut weekday_totals = vec![0_i64; 7];
+    let mut machine_totals = std::collections::HashMap::<i64, i64>::new();
+    let mut machine_slots = std::collections::HashMap::<i64, Vec<i64>>::new();
+    let mut intervals = Vec::new();
+
+    let mut day = start;
+    while day <= end {
+        let key = day.format("%Y-%m-%d").to_string();
+        daily.insert(key.clone(), 0);
+        daily_slots.insert(key, vec![0_i64; 48]);
+        day += Duration::days(1);
+    }
+
+    for (id, ts, clicks) in &all_rows {
+        let Some(name) = machine_names.get(id) else { continue };
+        let Ok(dt) = NaiveDateTime::parse_from_str(ts, "%Y-%m-%d %H:%M:%S") else { continue };
+        let slot = (dt.hour() * 2 + u32::from(dt.minute() >= 30)) as usize;
+        let machine_slot = machine_slots.entry(*id).or_insert_with(|| vec![0_i64; 48]);
+        machine_slot[slot] += *clicks;
+        *machine_totals.entry(*id).or_default() += *clicks;
+        if machine_id.map(|selected| selected != *id).unwrap_or(false) { continue; }
+        *daily.entry(dt.date().format("%Y-%m-%d").to_string()).or_default() += *clicks;
+        if let Some(slots) = daily_slots.get_mut(&dt.date().format("%Y-%m-%d").to_string()) {
+            slots[slot] += *clicks;
+        }
+        let weekday = dt.weekday().num_days_from_monday() as usize;
+        weekday_slots[weekday][slot] += *clicks;
+        weekday_totals[weekday] += *clicks;
+        intervals.push(json!({
+            "machine_id": id,
+            "machine_name": name,
+            "timestamp": ts,
+            "date": dt.date().format("%Y-%m-%d").to_string(),
+            "slot": dt.format("%H:%M").to_string(),
+            "clicks": clicks
+        }));
+    }
+
+    let machine_breakdown = all_machines.iter().map(|machine| {
+        let id = machine["id"].as_i64().unwrap_or_default();
+        let slots = machine_slots.remove(&id).unwrap_or_else(|| vec![0_i64; 48]);
+        let total = machine_totals.get(&id).copied().unwrap_or(0);
+        let mut top_slots = slots.iter().enumerate().map(|(index, value)| (index, *value)).collect::<Vec<_>>();
+        top_slots.sort_by(|a, b| b.1.cmp(&a.1));
+        json!({
+            "machine_id": id,
+            "machine_name": machine["name"],
+            "ip": machine["ip"],
+            "active": machine["active"],
+            "total": total,
+            "daily_average": total as f64 / days as f64,
+            "slots": slots,
+            "top_slots": top_slots.into_iter().take(3).map(|(index, value)| json!({
+                "time": format!("{:02}:{:02}", index / 2, if index % 2 == 0 { 0 } else { 30 }),
+                "clicks": value
+            })).collect::<Vec<_>>()
+        })
+    }).collect::<Vec<_>>();
+
+    let daily_data = daily.iter().map(|(date, clicks)| json!({"date":date,"clicks":clicks})).collect::<Vec<_>>();
+    let daily_details = daily_slots.iter().map(|(date, slots)| json!({
+        "date": date,
+        "total": slots.iter().sum::<i64>(),
+        "slots": slots
+    })).collect::<Vec<_>>();
+    let total = selected_rows.iter().map(|(_, _, clicks)| *clicks).sum::<i64>();
+    let mut hour_totals = vec![0_i64; 24];
+    for (index, value) in weekday_slots.iter().flatten().enumerate() {
+        hour_totals[index % 48 / 2] += *value;
+    }
+    let busiest_hour = hour_totals.iter().enumerate().max_by_key(|(_, value)| *value);
+    let quietest_hour = hour_totals.iter().enumerate().min_by_key(|(_, value)| *value);
+    let busiest_day = weekday_totals.iter().enumerate().max_by_key(|(_, value)| *value);
+    let days_of_week = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+
+    Ok(json!({
+        "start_date": start_date,
+        "end_date": end_date,
+        "machine_id": machine_id,
+        "total": total,
+        "previous_total": previous_total,
+        "daily": daily_data,
+        "daily_details": daily_details,
+        "intervals": intervals,
+        "machine_breakdown": machine_breakdown,
+        "weekday_totals": days_of_week.iter().enumerate().map(|(index, day)| json!({"day":day,"clicks":weekday_totals[index]})).collect::<Vec<_>>(),
+        "heatmap": {"days":days_of_week,"slots":weekday_slots},
+        "peak_hour": busiest_hour.map(|(hour, clicks)| json!({"hour":hour,"clicks":clicks})).unwrap_or(json!({"hour":null,"clicks":0})),
+        "quietest_hour": quietest_hour.map(|(hour, clicks)| json!({"hour":hour,"clicks":clicks})).unwrap_or(json!({"hour":null,"clicks":0})),
+        "busiest_day": busiest_day.map(|(index, clicks)| json!({"day":days_of_week[index],"clicks":clicks})).unwrap_or(json!({"day":null,"clicks":0}))
+    }))
 }
 
 pub fn analytics_live(paths: &DatabasePaths, app_started_at: NaiveDateTime) -> Result<Value, String> {
