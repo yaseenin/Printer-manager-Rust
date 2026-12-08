@@ -411,7 +411,7 @@ pub fn analytics_report(
     let change_pct = if previous_total > 0 {
         (total - previous_total) as f64 / previous_total as f64 * 100.0
     } else { 0.0 };
-    let peak_hour_value = busiest_hour.map(|(hour, _)| *hour).unwrap_or(0);
+    let peak_hour_value = busiest_hour.map(|(hour, _)| hour).unwrap_or(0);
     let mut insights = Vec::<String>::new();
     if average_weekday > 0.0 && busiest_day_value as f64 > average_weekday * 1.3 {
         if let Some((index, _)) = busiest_day {
