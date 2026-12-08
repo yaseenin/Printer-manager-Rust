@@ -605,3 +605,334 @@ tr:hover td { background:#17243a; }
 :root[data-theme="light"] .consumable-machine-heading h3,:root[data-theme="light"] .consumable-part-title h4,:root[data-theme="light"] .consumable-part-metrics strong{color:#263247}
 :root[data-theme="light"] .consumable-part-metrics>div,:root[data-theme="light"] .consumable-part-note{background:#f4f7fb}
 @media(max-width:520px){.consumable-part-metrics{grid-template-columns:1fr 1fr}.consumable-part-metrics>div:last-child{grid-column:1/-1}.consumable-machine-heading{align-items:flex-start}}
+
+
+/* --------------------------------------------------------------------------
+   BMS Printer Manager — restrained industrial desktop design system
+   Presentation-only overrides. Existing component structure and behavior stay
+   unchanged; all existing workspace-specific rules above remain in place.
+   -------------------------------------------------------------------------- */
+:root {
+  --app-bg: #171a1d;
+  --sidebar-bg: #1d2125;
+  --surface: #22272b;
+  --surface-raised: #282e33;
+  --surface-soft: #252b30;
+  --border: #363e44;
+  --border-strong: #465159;
+  --text: #e4e7e8;
+  --muted: #9ba5aa;
+  --muted-strong: #bac2c6;
+  --accent: #83a9a2;
+  --accent-strong: #9bbdb5;
+  --accent-wash: rgba(131,169,162,.13);
+  --success: #83b49b;
+  --warning: #c7a56e;
+  --danger: #c98282;
+  font-family: Inter, "Segoe UI", Arial, sans-serif;
+  color: var(--text);
+  background: var(--app-bg);
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  font-optical-sizing: auto;
+}
+:root[data-theme="light"] {
+  --app-bg: #f1f2ef;
+  --sidebar-bg: #e8eae6;
+  --surface: #fbfcfa;
+  --surface-raised: #ffffff;
+  --surface-soft: #f3f5f2;
+  --border: #d9ded9;
+  --border-strong: #c5cdc6;
+  --text: #252c2a;
+  --muted: #737e78;
+  --muted-strong: #515d57;
+  --accent: #557e74;
+  --accent-strong: #41695f;
+  --accent-wash: rgba(85,126,116,.10);
+  --success: #477d62;
+  --warning: #98713c;
+  --danger: #a45454;
+  color: var(--text);
+  background: var(--app-bg);
+}
+html, body { background: var(--app-bg); color: var(--text); }
+body { min-width: 760px; }
+button, input, select, textarea { font: inherit; }
+button { transition: background-color .14s ease, border-color .14s ease, color .14s ease; }
+button:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* Shell and navigation */
+.sidebar {
+  width: 232px;
+  flex-basis: 232px;
+  padding: 24px 14px 16px;
+  background: var(--sidebar-bg);
+  border-right: 1px solid var(--border);
+}
+.brand { gap: 11px; padding: 0 9px 34px; }
+.brand-mark {
+  width: 34px; height: 34px; border-radius: 7px;
+  background: #526f68; color: #f5f7f5; font-size: 18px;
+}
+:root[data-theme="light"] .brand-mark { background: #557e74; }
+.brand-title { color: var(--text); font-size: 13px; letter-spacing: -.15px; }
+.brand-subtitle { color: var(--muted); font-size: 9px; letter-spacing: 1.05px; }
+.nav-label { padding: 0 11px 10px; color: var(--muted); font-size: 9px; letter-spacing: 1.15px; }
+nav { gap: 3px; }
+.nav-item {
+  min-height: 39px; gap: 11px; padding: 0 11px;
+  border-radius: 5px; color: var(--muted-strong); font-size: 12px;
+}
+.nav-item:hover { background: rgba(255,255,255,.045); color: var(--text); }
+.nav-item.active {
+  background: var(--accent-wash); color: var(--text);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+.nav-indicator { width: 5px; height: 5px; background: #68736f; }
+.nav-item.active .nav-indicator { background: var(--accent-strong); box-shadow: none; }
+.sidebar-footer { border-color: var(--border); color: var(--muted); font-size: 10px; }
+
+/* Page hierarchy */
+.main-content { padding: 27px 32px 20px; background: var(--app-bg); }
+.topbar { padding-bottom: 25px; }
+.eyebrow { color: var(--muted); font-size: 9px; letter-spacing: 1.25px; }
+h1 { margin-top: 5px; color: var(--text); font-size: 25px; font-weight: 620; letter-spacing: -.55px; }
+.toolbar-title h2, .section-placeholder h2 { color: var(--text); font-size: 21px; font-weight: 610; letter-spacing: -.35px; }
+.panel h2 { color: var(--text); font-size: 16px; font-weight: 610; letter-spacing: -.15px; }
+h3, h4 { letter-spacing: -.1px; }
+.connection-status {
+  padding: 7px 10px; border: 1px solid var(--border);
+  border-radius: 5px; background: var(--surface);
+  color: var(--muted-strong); font-size: 10px;
+}
+.connection-status .status-dot { background: var(--warning); }
+
+/* Surfaces: square-ish, quiet borders, no decorative gradients */
+.panel, .kpi-card, .summary-card, .printer-card, .consumable-machine-card,
+.consumable-part-card, .report-visual-panel, .report-summary-grid>div {
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface);
+  box-shadow: none;
+}
+.panel { padding: 18px; margin-bottom: 14px; }
+.kpi-card { gap: 7px; padding: 15px 16px; }
+.kpi-card span { color: var(--muted); font-size: 10px; }
+.kpi-card strong { color: var(--text); font-size: 25px; font-weight: 620; letter-spacing: -.4px; }
+.kpi-card small { color: var(--muted); font-size: 10px; }
+.summary-card { padding: 17px 18px 15px; }
+.summary-heading h3 { color: var(--text); font-size: 14px; font-weight: 600; }
+.summary-period, .muted-text, .muted-line, .table-footer { color: var(--muted); }
+.summary-empty, .empty-fleet { border-color: var(--border-strong); background: var(--surface-soft); color: var(--muted); }
+.empty-fleet { border-radius: 7px; }
+.empty-printer-icon { border-color: var(--border); border-radius: 8px; background: var(--surface-raised); color: var(--accent); }
+.empty-fleet h3 { color: var(--text); }
+.empty-fleet p { color: var(--muted); }
+.database-state { border-color: rgba(199,165,110,.35); border-radius: 5px; color: var(--warning); }
+
+/* Buttons and form controls */
+.primary-button, .secondary-button, .range-tabs button, .refresh-button,
+.table-action, .report-view-tabs button, .consumable-layout-toggle button {
+  min-height: 32px;
+  padding: 7px 11px;
+  border: 1px solid var(--border-strong);
+  border-radius: 5px;
+  background: var(--surface-raised);
+  color: var(--text);
+  font-size: 11px;
+  font-weight: 550;
+  box-shadow: none;
+}
+.primary-button {
+  border-color: #587d73; background: #587d73; color: #fff;
+}
+.primary-button:hover { border-color: #6d9388; background: #6d9388; }
+:root[data-theme="light"] .primary-button { border-color: #557e74; background: #557e74; }
+.secondary-button:hover, .refresh-button:hover, .table-action:hover,
+.report-view-tabs button:hover, .consumable-layout-toggle button:hover {
+  border-color: var(--accent); background: var(--accent-wash); color: var(--text);
+}
+.refresh-button { cursor: pointer; color: var(--text); }
+.refresh-button:disabled { opacity: .55; cursor: wait; }
+.text-button { color: var(--accent-strong); font-size: 11px; }
+.danger-button { border-color: rgba(201,130,130,.45)!important; color: var(--danger)!important; }
+.filter-group, .range-tabs {
+  gap: 3px; padding: 3px; border: 1px solid var(--border);
+  border-radius: 6px; background: var(--surface-soft);
+}
+.filter-button { padding: 6px 11px; border-radius: 4px; color: var(--muted); font-size: 11px; }
+.filter-button.selected, .range-tabs button.selected {
+  background: var(--accent-wash); color: var(--text);
+  box-shadow: inset 0 0 0 1px rgba(131,169,162,.25);
+}
+select, input, textarea,
+.sort-control select, .panel-heading select, .filter-form select, .filter-form input,
+.setting-row select, .add-printer-form input, .add-printer-form select,
+.analytics-custom-range input, .analytics-machine-filter select,
+.printer-search input, .printer-edit-form input {
+  border: 1px solid var(--border-strong);
+  border-radius: 5px;
+  background: var(--surface-soft);
+  color: var(--text);
+  box-shadow: none;
+}
+input::placeholder, textarea::placeholder { color: var(--muted); opacity: .8; }
+.sort-control, .filter-form label, .analytics-custom-range label,
+.analytics-machine-filter, .add-printer-form label { color: var(--muted); }
+:root[data-theme="light"] .connection-status,
+:root[data-theme="light"] select,
+:root[data-theme="light"] input,
+:root[data-theme="light"] textarea {
+  background: var(--surface-raised); color: var(--text); border-color: var(--border-strong);
+}
+
+/* Fleet tiles and printer detail */
+.printer-grid { gap: 12px; }
+.dashboard-printer-grid { gap: 11px; }
+.printer-card {
+  min-height: 0; border-radius: 7px; background: var(--surface);
+  border-color: var(--border); transition: border-color .14s ease, background-color .14s ease;
+}
+.clickable-printer-card:hover { border-color: var(--accent); transform: none; background: var(--surface-raised); }
+.clickable-printer-card:focus-visible { outline-color: var(--accent); }
+.printer-card-header { min-height: 116px; gap: 12px; padding: 13px; border-color: var(--border); }
+.printer-icon {
+  flex-basis: 56px; height: 68px; border: 1px solid var(--border);
+  border-radius: 5px; background: var(--surface-soft); color: var(--muted-strong); font-size: 26px;
+}
+.printer-identity h3 { color: var(--text); font-size: 13px; font-weight: 620; }
+.printer-identity p { color: var(--muted); font-size: 10px; }
+.printer-status { padding: 3px 6px; border-radius: 3px; font-size: 9px; letter-spacing: .2px; }
+.printer-status.online { background: rgba(93,151,119,.18); color: #9bc9aa; }
+.printer-status.offline { background: rgba(177,93,93,.18); color: #d99b9b; }
+.printer-status.checking { background: rgba(183,145,83,.18); color: #d4b47f; }
+:root[data-theme="light"] .printer-status.online { color: #386f50; }
+:root[data-theme="light"] .printer-status.offline { color: #984b4b; }
+:root[data-theme="light"] .printer-status.checking { color: #8c682f; }
+.last-seen { color: var(--warning); }
+.day-counters strong { color: var(--accent-strong); font-size: 19px; }
+.day-counters b { color: var(--warning); font-size: 12px; }
+.day-counters span { color: var(--muted); }
+.printer-details { padding: 11px 13px 13px; color: var(--text); font-size: 11px; }
+.detail-row { padding: 5px 0; }
+.detail-row span, .muted-line { color: var(--muted); }
+.detail-row strong { color: var(--text); }
+.detail-section { margin-top: 11px; }
+.detail-section h4 { color: var(--muted); font-size: 9px; letter-spacing: .8px; }
+.toner-chip { padding: 4px 6px; border-radius: 4px; background: var(--surface-raised); }
+.toner-ok { color: var(--success); }
+.toner-low { color: var(--warning); }
+.toner-critical { color: var(--danger); }
+:root[data-theme="light"] .printer-identity h3,
+:root[data-theme="light"] .printer-details,
+:root[data-theme="light"] .detail-row strong { color: var(--text); }
+
+/* Data visualisation and tables */
+.bar-track { border-color: var(--border-strong); }
+.bar-track i, .history-bar-column span, .analytics-slot-bars i,
+.weekday-breakdown>div>div i { background: var(--accent); }
+.heat-row i { background: #688c82; }
+.report-month-column i, .report-printer-bar>i>b { background: var(--accent); }
+.report-line-path { stroke: var(--accent); stroke-width: 2.5; }
+.report-line-point { fill: var(--accent); }
+.bar-column strong, .bar-column small, .heat-row b { color: var(--muted); }
+.live-grid div, .live-machine-grid>div, .diagnostic-grid div,
+.analytics-insights>div, .consumable-part-metrics>div {
+  border: 1px solid var(--border); border-radius: 5px; background: var(--surface-soft);
+}
+.live-grid span, .live-machine-grid>div span, .diagnostic-grid span,
+.analytics-insights span, .consumable-part-metrics span { color: var(--muted); }
+.live-grid strong, .live-machine-grid>div strong, .diagnostic-grid strong,
+.analytics-insights strong, .consumable-part-metrics strong { color: var(--text); }
+.table-wrap { border-color: var(--border); border-radius: 6px; }
+table { font-size: 11px; }
+th { padding: 10px 11px; background: var(--surface-soft); color: var(--muted); font-size: 9px; letter-spacing: .65px; }
+td { padding: 9px 11px; border-color: var(--border); color: var(--text); }
+tr:hover td { background: var(--accent-wash); }
+.category-tag { border-radius: 4px; background: var(--accent-wash); color: var(--accent-strong); }
+.compact-printer { border-color: var(--border); }
+.compact-printer strong { color: var(--text); }
+.compact-printer span:not(.status-dot) { color: var(--muted); }
+.compact-printer b { color: var(--success); }
+
+/* Analytics, reports, live activity and consumables */
+.analytics-insights>div { padding: 11px; }
+.analytics-machine-row, .analytics-daily-row, .setting-row, .path-row { border-color: var(--border); }
+.analytics-machine-info strong, .analytics-daily-row strong { color: var(--text); }
+.analytics-machine-info b, .live-machine-summary b { color: var(--accent-strong); }
+.weekday-breakdown>div>div { background: var(--surface-raised); }
+.report-summary-grid>div, .report-visual-panel { border-radius: 6px; background: var(--surface-soft); }
+.report-summary-grid strong, .report-printer-bar>span, .report-printer-bar>strong { color: var(--text); }
+.report-view-tabs button.selected, .consumable-layout-toggle button.selected {
+  background: var(--accent-wash); border-color: var(--accent); color: var(--text);
+}
+.consumable-machine-card { padding: 14px; }
+.consumable-part-card { gap: 11px; padding: 12px; border-radius: 6px; }
+.consumable-machine-heading { border-color: var(--border); }
+.consumable-machine-heading h3, .consumable-part-title h4 { color: var(--text); }
+.consumable-part-metrics>div { padding: 8px; }
+.consumable-part-note { border-left-color: var(--accent); background: var(--accent-wash); color: var(--muted-strong); }
+:root[data-theme="light"] .consumable-machine-card,
+:root[data-theme="light"] .consumable-part-card { background: var(--surface); border-color: var(--border); }
+:root[data-theme="light"] .consumable-machine-heading h3,
+:root[data-theme="light"] .consumable-part-title h4,
+:root[data-theme="light"] .consumable-part-metrics strong { color: var(--text); }
+:root[data-theme="light"] .consumable-part-metrics>div,
+:root[data-theme="light"] .consumable-part-note { background: var(--surface-soft); }
+
+/* Dialogs and alerts */
+.modal-backdrop { background: rgba(8,12,13,.68); backdrop-filter: blur(3px); }
+.printer-detail-modal {
+  border: 1px solid var(--border-strong); border-radius: 8px;
+  background: var(--surface); color: var(--text);
+  box-shadow: 0 18px 50px rgba(0,0,0,.32);
+}
+.printer-detail-modal > .panel-heading {
+  background: var(--surface); border-bottom-color: var(--border);
+}
+.printer-detail-modal > .panel-heading h2,
+.printer-detail-modal .printer-history-panel h3 { color: var(--text); }
+.printer-detail-modal > .detail-row,
+.printer-detail-modal > .detail-section {
+  border: 1px solid var(--border); border-radius: 5px; background: var(--surface-soft);
+}
+.printer-detail-modal > .detail-row span,
+.printer-detail-modal > .detail-section h4 { color: var(--muted); }
+.printer-detail-modal > .detail-row strong,
+.printer-detail-modal > .detail-section p { color: var(--text); }
+.printer-detail-modal .printer-history-panel,
+.printer-detail-modal .printer-edit-form {
+  border-color: var(--border); border-radius: 6px; background: var(--surface-soft);
+}
+:root[data-theme="light"] .printer-detail-modal { background: var(--surface); border-color: var(--border-strong); }
+:root[data-theme="light"] .printer-detail-modal > .panel-heading { background: var(--surface); border-color: var(--border); }
+:root[data-theme="light"] .printer-detail-modal > .detail-row,
+:root[data-theme="light"] .printer-detail-modal > .detail-section,
+:root[data-theme="light"] .printer-detail-modal .printer-history-panel { background: var(--surface-soft); border-color: var(--border); }
+.paper-alert-banner, .error-banner { border-radius: 5px; box-shadow: none; }
+.error-banner { border-color: rgba(201,130,130,.4); background: rgba(177,93,93,.12); color: var(--danger); }
+.error-banner button { color: var(--danger); }
+.error-text { color: var(--danger); }
+.diagnostic-status { color: var(--success); }
+.diagnostic-path, .path-row code { color: var(--accent-strong); }
+.setting-row { color: var(--muted-strong); }
+.setting-row strong { color: var(--text); }
+.page-footer { color: var(--muted); }
+
+/* Keep the desktop layout intentional while allowing smaller windows to breathe. */
+@media (max-width: 1200px) {
+  .main-content { padding: 23px 22px 18px; }
+  .dashboard-printer-grid { grid-template-columns: repeat(2, minmax(0,1fr)); }
+}
+@media (max-width: 900px) {
+  .sidebar { width: 198px; flex-basis: 198px; }
+  .main-content { padding: 20px 17px 16px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; animation-duration: .01ms !important; }
+}
