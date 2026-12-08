@@ -224,7 +224,7 @@ pub fn machine_list(paths: &DatabasePaths) -> Result<Value, String> {
 pub fn reports(paths: &DatabasePaths) -> Result<Value, String> {
     let conn = open_read_only(&paths.primary)?;
     let mut output = Vec::new();
-    for machine in machines(&conn)? {
+    for machine in machines(&conn)?.into_iter().filter(|machine| machine["active"].as_i64().unwrap_or(1) != 0) {
         let id = machine["id"].as_i64().unwrap_or_default();
         for (day, prints) in daily_rows(&conn, id, 365)? {
             output.push(json!({
@@ -242,7 +242,7 @@ pub fn analytics_daily(paths: &DatabasePaths, days: i64) -> Result<Value, String
     let conn = open_read_only(&paths.primary)?;
     let start = (Local::now().date_naive() - Duration::days(days - 1)).format("%Y-%m-%d").to_string();
     let mut totals = std::collections::BTreeMap::<String, i64>::new();
-    for machine in machines(&conn)? {
+    for machine in machines(&conn)?.into_iter().filter(|machine| machine["active"].as_i64().unwrap_or(1) != 0) {
         for (day, clicks) in daily_rows(&conn, machine["id"].as_i64().unwrap_or_default(), days)? {
             if day >= start { *totals.entry(day).or_default() += clicks; }
         }
