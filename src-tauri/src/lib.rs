@@ -249,6 +249,42 @@ async fn add_printer(
 }
 
 #[tauri::command]
+async fn update_printer(
+    machine_id: i64,
+    name: String,
+    ip: String,
+    brand: String,
+    model: String,
+    databases: tauri::State<'_, store::DatabasePaths>,
+) -> Result<(), String> {
+    let paths = databases.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        store::update_machine(&paths, machine_id, &name, &ip, &brand, &model)
+    }).await.map_err(|error| format!("Update-printer worker failed: {error}"))?
+}
+
+#[tauri::command]
+async fn deactivate_printer(
+    machine_id: i64,
+    databases: tauri::State<'_, store::DatabasePaths>,
+) -> Result<(), String> {
+    let paths = databases.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || store::deactivate_machine(&paths, machine_id))
+        .await.map_err(|error| format!("Deactivate-printer worker failed: {error}"))?
+}
+
+#[tauri::command]
+async fn get_printer_history(
+    machine_id: i64,
+    days: i64,
+    databases: tauri::State<'_, store::DatabasePaths>,
+) -> Result<serde_json::Value, String> {
+    let paths = databases.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || store::machine_history(&paths, machine_id, days))
+        .await.map_err(|error| format!("Printer-history worker failed: {error}"))?
+}
+
+#[tauri::command]
 async fn save_printer_icon(
     machine_id: i64,
     data_url: String,
@@ -446,6 +482,9 @@ pub fn run() {
             get_dashboard_data,
             get_machine_list,
             add_printer,
+            update_printer,
+            deactivate_printer,
+            get_printer_history,
             save_printer_icon,
             get_reports_data,
             get_analytics_daily,
