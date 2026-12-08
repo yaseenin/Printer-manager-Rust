@@ -379,7 +379,7 @@ pub fn run() {
             tauri::async_runtime::block_on(analytics_recorder::start(database_paths.clone(), analytics_state.inner()))
                 .map_err(std::io::Error::other)?;
 
-            let api_server = tauri::async_runtime::block_on(api::start(database_paths))
+            let api_server = tauri::async_runtime::block_on(api::start(database_paths, analytics_state.started_at()))
                 .map_err(std::io::Error::other)?;
             app.manage(api_server);
 
