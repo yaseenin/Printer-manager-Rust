@@ -87,6 +87,28 @@ fn inspect_sqlite_database(path: String) -> Result<database::DatabaseInspection,
 
 
 /// Check printer reachability using TCP/9100 followed by the system ping fallback.
+/// Open the configured printer's HTTP interface in the operating system's default browser.
+#[tauri::command]
+async fn open_printer_web_ui(ip: String) -> Result<(), String> {
+    let address: std::net::IpAddr = ip.trim().parse()
+        .map_err(|_| "Printer IP address is invalid. Enter a valid IPv4 or IPv6 address.".to_string())?;
+    let host = match address {
+        std::net::IpAddr::V4(value) => value.to_string(),
+        std::net::IpAddr::V6(value) => format!("[{value}]"),
+    };
+    let url = format!("http://{host}");
+
+    #[cfg(target_os = "windows")]
+    let result = std::process::Command::new("cmd")
+        .arg("/C").arg("start").arg("").arg(&url).spawn();
+    #[cfg(target_os = "macos")]
+    let result = std::process::Command::new("open").arg(&url).spawn();
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let result = std::process::Command::new("xdg-open").arg(&url).spawn();
+
+    result.map(|_| ()).map_err(|error| format!("Could not open printer web interface: {error}"))
+}
+
 #[tauri::command]
 async fn ping_printer(ip: String) -> Result<ping::PingResult, String> {
     tauri::async_runtime::spawn_blocking(move || ping::check_printer(&ip))
@@ -419,6 +441,7 @@ pub fn run() {
             run_database_write_test,
             inspect_sqlite_database,
             ping_printer,
+            open_printer_web_ui,
             ping_printers,
             snmp_probe_printer,
             snmp_probe_and_store_printer,
