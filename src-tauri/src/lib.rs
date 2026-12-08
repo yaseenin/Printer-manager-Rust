@@ -1,6 +1,7 @@
 mod api;
 mod analytics_recorder;
 mod database;
+mod database_backup;
 mod consumables;
 mod monitoring;
 mod ping;
@@ -392,6 +393,25 @@ fn get_database_paths(databases: tauri::State<'_, store::DatabasePaths>) -> serd
     store::database_status(databases.inner())
 }
 
+
+#[tauri::command]
+async fn create_database_backup(
+    databases: tauri::State<'_, store::DatabasePaths>,
+    app: tauri::AppHandle,
+) -> Result<serde_json::Value, String> {
+    let paths = databases.inner().clone();
+    let root = app.path().app_data_dir().map_err(|error| error.to_string())?.join("backups");
+    tauri::async_runtime::spawn_blocking(move || database_backup::backup_now(&paths, &root))
+        .await
+        .map_err(|error| format!("Database backup worker failed: {error}"))?
+}
+
+#[tauri::command]
+fn get_database_backup_status(app: tauri::AppHandle) -> Result<serde_json::Value, String> {
+    let root = app.path().app_data_dir().map_err(|error| error.to_string())?.join("backups");
+    Ok(database_backup::status(&root))
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -432,6 +452,7 @@ pub fn run() {
                 database_paths.consumables_exists()
             );
             app.manage(database_paths.clone());
+            database_backup::start_daily_backup(database_paths.clone(), app_data_dir.join("backups"));
 
             let snmp_state = app.state::<snmp_monitoring::SnmpMonitoringState>();
             tauri::async_runtime::block_on(snmp_monitoring::start(database_paths.clone(), snmp_state.inner()))
@@ -525,6 +546,8 @@ pub fn run() {
             reset_consumable,
             get_database_paths,
             run_database_write_test,
+            create_database_backup,
+            get_database_backup_status,
             inspect_sqlite_database,
             ping_printer,
             open_printer_web_ui,
