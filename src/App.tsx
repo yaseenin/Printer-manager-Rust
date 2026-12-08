@@ -43,6 +43,12 @@ function PrinterCard({printer,onOpen}:{printer:Printer;onOpen:(printer:Printer)=
 export default function App() {
  const [section,setSection]=useState<Section>("Overview");
  const [selectedPrinter,setSelectedPrinter]=useState<Printer|null>(null);
+ const [editPrinter,setEditPrinter]=useState<{id:number;name:string;brand:string;model:string;ip:string}|null>(null);
+ const [printerHistory,setPrinterHistory]=useState<Daily|null>(null);
+ const [historyDays,setHistoryDays]=useState(30);
+ const [historyBusy,setHistoryBusy]=useState(false);
+ const [printerSearch,setPrinterSearch]=useState("");
+ const [machineRefreshMode,setMachineRefreshMode]=useState(localStorage.getItem("pm.machineRefreshMode")||"off");
  const [paperAlertMessages,setPaperAlertMessages]=useState<string[]>([]);
  const [detailBusy,setDetailBusy]=useState(false);
  const [paperAlertSettings,setPaperAlertSettings]=useState<{enabled:boolean;printers:Record<string,{enabled:boolean;trays:Record<string,boolean>}>}>(()=>{try{return JSON.parse(localStorage.getItem("pm.paperAlerts")||"null")??{enabled:true,printers:{}};}catch{return {enabled:true,printers:{}};}});
@@ -133,6 +139,7 @@ export default function App() {
  useEffect(()=>{if(!snmpState)return;for(const item of snmpState.printers){for(const [key,tray] of Object.entries(item.info?.trays??{})){const id=item.machine_id+":"+key;const current=tray.status;const previous=previousTrayStates.current[id];const message=item.name+" · "+tray.name+" is empty";const printerSetting=paperAlertSettings.printers[String(item.machine_id)];const enabled=printerSetting?.enabled!==false&&printerSetting?.trays?.[key]!==false;if(current==="ok"){setPaperAlertMessages(alerts=>alerts.filter(alert=>alert!==message));}else if(paperAlertSettings.enabled&&enabled&&current==="empty"&&previous!=="empty"){setPaperAlertMessages(alerts=>[message,...alerts].slice(0,12));if("Notification" in window&&Notification.permission==="granted")new Notification("Printer paper alert",{body:message});}previousTrayStates.current[id]=current;}}},[snmpState,paperAlertSettings]);
  const snmpById=useMemo(()=>new Map((snmpState?.printers??[]).map(p=>[p.machine_id,p.info] as const)),[snmpState]);
  const fleet=useMemo(()=>printers.map(p=>({...p,snmp:snmpById.get(p.id)})),[printers,snmpById]);
+ const filteredPrinterFleet=useMemo(()=>{const query=printerSearch.trim().toLowerCase();return query?fleet.filter(p=>[p.name,p.brand,p.model,p.ip,p.serial,p.snmp?.serial_number].some(value=>(value??"").toLowerCase().includes(query))):fleet;},[fleet,printerSearch]);
  const dashboardFleet=useMemo(()=>{
   const items=fleet.filter(p=>dashboardFilter==="All"||(dashboardFilter==="Online"?p.online:!p.online));
   items.sort((a,b)=>{
@@ -198,6 +205,52 @@ export default function App() {
  function exportAnalytics(){csvDownload("printer-analytics-"+today()+".csv",[["Date","Prints"],...(daily?.data??[]).map(x=>[x.date,String(x.clicks)])]);}
  function updatePaperAlertSettings(update:(current:typeof paperAlertSettings)=>typeof paperAlertSettings){setPaperAlertSettings(current=>update(current));}
  async function requestPaperNotifications(){if("Notification" in window&&Notification.permission==="default"){const permission=await Notification.requestPermission();if(permission!=="granted")setError("Windows notifications were not enabled. In-app paper alerts remain available.");}}
+ async function refreshPrinterList(){
+  try{const updated=await invoke<Printer[]>("get_machine_list");setPrinters(updated);return updated;}
+  catch(e){setError(String(e));throw e;}
+ }
+ useEffect(()=>{
+  localStorage.setItem("pm.machineRefreshMode",machineRefreshMode);
+  if(machineRefreshMode==="off")return;
+  const seconds=Number(machineRefreshMode);
+  if(![30,60,120].includes(seconds))return;
+  const timer=window.setInterval(()=>{void refreshPrinterList().catch(()=>{});},seconds*1000);
+  return()=>window.clearInterval(timer);
+ },[machineRefreshMode]);
+ useEffect(()=>{
+  if(!selectedPrinter)return;
+  let active=true;
+  setHistoryBusy(true);
+  setPrinterHistory(null);
+  invoke<Daily>("get_printer_history",{machineId:selectedPrinter.id,days:historyDays})
+   .then(data=>{if(active)setPrinterHistory(data);})
+   .catch(e=>{if(active)setError(String(e));})
+   .finally(()=>{if(active)setHistoryBusy(false);});
+  return()=>{active=false;};
+ },[selectedPrinter?.id,historyDays]);
+ async function savePrinterEdits(event:FormEvent<HTMLFormElement>){
+  event.preventDefault();
+  if(!editPrinter)return;
+  try{
+   await invoke("update_printer",{machineId:editPrinter.id,name:editPrinter.name.trim(),ip:editPrinter.ip.trim(),brand:editPrinter.brand.trim(),model:editPrinter.model.trim()});
+   const updated=await refreshPrinterList();
+   const saved=updated.find(p=>p.id===editPrinter.id);
+   if(saved)setSelectedPrinter({...saved,snmp:selectedPrinter?.snmp});
+   setEditPrinter(null);
+   alert("Printer settings saved.");
+  }catch(e){setError(String(e));}
+ }
+ async function deactivateSelectedPrinter(){
+  if(!selectedPrinter)return;
+  if(!window.confirm("Deactivate "+selectedPrinter.name+"? It will be hidden from the dashboard and reports. Its history and database records will be preserved."))return;
+  try{
+   await invoke("deactivate_printer",{machineId:selectedPrinter.id});
+   setSelectedPrinter(null);setEditPrinter(null);
+   await refreshPrinterList();
+   await refresh();
+   alert("Printer deactivated. Its existing records have been preserved.");
+  }catch(e){setError(String(e));}
+ }
  async function refreshSelectedPrinter(){if(!selectedPrinter)return;setDetailBusy(true);try{const info=await invoke<SnmpInfo>("snmp_probe_printer",{ip:selectedPrinter.ip});setSelectedPrinter(current=>current?{...current,snmp:info}:current);await refresh();}catch(e){setError(String(e));}finally{setDetailBusy(false);}}
  async function pingSelectedPrinter(){if(!selectedPrinter)return;setDetailBusy(true);try{const result=await invoke<{ip:string;online:boolean;method:string}>("ping_printer",{ip:selectedPrinter.ip});alert(result.ip+" · "+(result.online?"Online":"Offline")+" · "+result.method);}catch(e){setError(String(e));}finally{setDetailBusy(false);}}
  const activePrinter=printers.length;
