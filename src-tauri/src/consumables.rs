@@ -22,7 +22,18 @@ fn require_table(conn:&Connection,name:&str)->Result<(),String>{
  let exists:bool=conn.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name=?1)",[name],|r|r.get(0)).map_err(|e|e.to_string())?;
  if !exists { return Err(format!("Required legacy table '{name}' does not exist. No schema changes were made.")); } Ok(())
 }
-pub fn list(path:&Path)->Result<Value,String>{
+pub fn list(path:&Path, primary_path:&Path)->Result<Value,String>{
+ let primary_paths=crate::store::DatabasePaths{primary:primary_path.to_path_buf(),consumables:path.to_path_buf()};
+ let machines=crate::store::active_printers(&primary_paths)?;
+ let primary=Connection::open_with_flags(primary_path,OpenFlags::SQLITE_OPEN_READ_ONLY|OpenFlags::SQLITE_OPEN_NO_MUTEX).map_err(|e|format!("Could not open primary printer database: {e}"))?;
+ for machine in machines {
+  let current_counter:Option<Option<i64>>=primary.query_row(
+   "SELECT total_impressions FROM machine_counters WHERE machine_id=?1 ORDER BY id DESC LIMIT 1",
+   [machine.id],
+   |row|row.get(0)
+  ).optional().map_err(|e|format!("Could not read latest counter for printer {}: {e}",machine.id))?;
+  seed(path,machine.id,current_counter.flatten().unwrap_or(0))?;
+ }
  let conn=open_existing(path)?; require_table(&conn,"consumables")?;
  let mut stmt=conn.prepare("SELECT machine_id,code,name,category,last_counter,note FROM consumables ORDER BY machine_id,category,code").map_err(|e|e.to_string())?;
  let rows=stmt.query_map([],|r|Ok(json!({"machine_id":r.get::<_,i64>(0)?,"code":r.get::<_,String>(1)?,"name":r.get::<_,String>(2)?,"category":r.get::<_,Option<String>>(3)?,"last_counter":r.get::<_,i64>(4)?,"note":r.get::<_,Option<String>>(5)?}))).map_err(|e|e.to_string())?;
@@ -53,7 +64,7 @@ pub fn reset(path:&Path,machine_id:i64,code:&str,new_counter:i64,note:&str)->Res
 }
 pub fn logs(path:&Path)->Result<Value,String>{
  let conn=open_existing(path)?; require_table(&conn,"consumable_logs")?;
- let mut stmt=conn.prepare("SELECT ts,machine_id,code,name,old_counter,new_counter,yield_used,note FROM consumable_logs ORDER BY id DESC LIMIT 1000").map_err(|e|e.to_string())?;
+ let mut stmt=conn.prepare("SELECT ts,machine_id,code,name,old_counter,new_counter,yield_used,note FROM consumable_logs ORDER BY id DESC").map_err(|e|e.to_string())?;
  let rows=stmt.query_map([],|r|Ok(json!({"ts":r.get::<_,Option<String>>(0)?,"machine_id":r.get::<_,i64>(1)?,"code":r.get::<_,Option<String>>(2)?,"name":r.get::<_,Option<String>>(3)?,"old_counter":r.get::<_,Option<i64>>(4)?,"new_counter":r.get::<_,Option<i64>>(5)?,"yield_used":r.get::<_,Option<i64>>(6)?,"note":r.get::<_,Option<String>>(7)?}))).map_err(|e|e.to_string())?;
  Ok(Value::Array(rows.collect::<Result<Vec<_>,_>>().map_err(|e|e.to_string())?))
 }
