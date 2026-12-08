@@ -150,6 +150,11 @@ pub fn snmp_get_one(
     None
 }
 
+/// Read only the printer's live page counter using the legacy OID fallback order.
+pub fn probe_and_read_counter(ip: &str) -> Option<u64> {
+    read_counter(ip, DEFAULT_COMMUNITY)
+}
+
 fn read_counter(ip: &str, community: &str) -> Option<u64> {
     for oid in PAGE_COUNTER_OIDS {
         if let Some(value) = snmp_get_one(ip, oid, community, DEFAULT_TIMEOUT_MS, DEFAULT_RETRIES) {
