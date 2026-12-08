@@ -214,6 +214,18 @@ async fn add_printer(
 }
 
 #[tauri::command]
+async fn save_printer_icon(
+    machine_id: i64,
+    data_url: String,
+    databases: tauri::State<'_, store::DatabasePaths>,
+) -> Result<(), String> {
+    let paths = databases.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || store::save_printer_icon(&paths, machine_id, &data_url))
+        .await
+        .map_err(|error| format!("Printer icon worker failed: {error}"))?
+}
+
+#[tauri::command]
 async fn get_reports_data(databases: tauri::State<'_, store::DatabasePaths>) -> Result<serde_json::Value, String> {
     let paths = databases.inner().clone();
     tauri::async_runtime::spawn_blocking(move || store::reports(&paths)).await.map_err(|e| e.to_string())?
@@ -392,6 +404,7 @@ pub fn run() {
             get_dashboard_data,
             get_machine_list,
             add_printer,
+            save_printer_icon,
             get_reports_data,
             get_analytics_daily,
             get_analytics_heatmap,
