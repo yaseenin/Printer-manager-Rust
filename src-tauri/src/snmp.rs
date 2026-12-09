@@ -403,6 +403,12 @@ pub fn probe_serial_number(ip: &str) -> Result<Option<String>, String> {
     Ok(read_serial(ip, DEFAULT_COMMUNITY))
 }
 
+/// Check SNMP reachability using the same system-description OID as the original full probe.
+pub fn probe_snmp_reachable(ip: &str) -> Result<bool, String> {
+    ip.parse::<std::net::IpAddr>().map_err(|_| format!("Invalid printer IP address: {ip}"))?;
+    Ok(snmp_get_one(ip, "1.3.6.1.2.1.1.1.0", DEFAULT_COMMUNITY, 500, 0).is_some())
+}
+
 /// Read toner levels independently for scheduled refreshes.
 pub fn probe_toner(ip: &str) -> Result<std::collections::BTreeMap<String, TonerLevel>, String> {
     ip.parse::<std::net::IpAddr>().map_err(|_| format!("Invalid printer IP address: {ip}"))?;
