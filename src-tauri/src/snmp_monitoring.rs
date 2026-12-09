@@ -228,6 +228,11 @@ async fn poll_cycle(
                 online_targets.push(target);
             } else if let Some(previous) = previous {
                 printers.push(previous);
+            } else {
+                printers.push(PrinterSnmpSnapshot {
+                    machine_id: target.id, name: target.name, info: None, error: None,
+                    last_checked_at: Local::now().format("%Y-%m-%d %H:%M:%S").to_string(),
+                });
             }
         }
     }
