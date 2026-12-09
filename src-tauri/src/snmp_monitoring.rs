@@ -423,10 +423,11 @@ pub async fn start(paths: store::DatabasePaths, state: &SnmpMonitoringState, rea
                     paths.clone(), snapshot.clone(), readings.clone(),
                     counter_due, toner_due, trays_due, errors_due,
                 ).await;
-                if counter_due { last_counter = now; }
-                if toner_due { last_toner = now; }
-                if trays_due { last_trays = now; }
-                if errors_due { last_errors = now; }
+                let completed_at = Instant::now();
+                if counter_due { last_counter = completed_at; }
+                if toner_due { last_toner = completed_at; }
+                if trays_due { last_trays = completed_at; }
+                if errors_due { last_errors = completed_at; }
                 let mut current = snapshot.write().await;
                 current.printer_count = printers.len();
                 current.printers = printers;
