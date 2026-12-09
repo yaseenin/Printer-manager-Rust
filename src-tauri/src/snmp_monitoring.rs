@@ -166,54 +166,62 @@ async fn poll_cycle(
     let mut errors = Vec::new();
     let mut printers = Vec::new();
 
-    // PHASE 1 - Ping every configured printer before starting SNMP work.
-    let mut ping_workers = JoinSet::new();
-    for target in targets {
-        let semaphore = semaphore.clone();
-        ping_workers.spawn(async move {
-            let permit = semaphore.acquire_owned().await.map_err(|error| error.to_string())?;
-            let _permit = permit;
-            let ip = target.ip.clone();
-            let result = tauri::async_runtime::spawn_blocking(move || {
-                crate::ping::check_printer(&ip).map(|status| status.online)
-            }).await.map_err(|error| error.to_string())?;
-            Ok::<_, String>((target, result))
-        });
-    }
-
+    // PHASE 1 - Ping at the counter cadence; detail-only cycles reuse the latest reachability result.
     let mut online_targets = Vec::new();
-    while let Some(result) = ping_workers.join_next().await {
-        match result {
-            Ok(Ok((target, Ok(true)))) => {
-                readings.publish_ping(target.id, Some(true));
+    if read_counter {
+        let mut ping_workers = JoinSet::new();
+        for target in targets {
+            let semaphore = semaphore.clone();
+            ping_workers.spawn(async move {
+                let permit = semaphore.acquire_owned().await.map_err(|error| error.to_string())?;
+                let _permit = permit;
+                let ip = target.ip.clone();
+                let result = tauri::async_runtime::spawn_blocking(move || {
+                    crate::ping::check_printer(&ip).map(|status| status.online)
+                }).await.map_err(|error| error.to_string())?;
+                Ok::<_, String>((target, result))
+            });
+        }
+
+        while let Some(result) = ping_workers.join_next().await {
+            match result {
+                Ok(Ok((target, Ok(true)))) => {
+                    readings.publish_ping(target.id, Some(true));
+                    online_targets.push(target);
+                }
+                Ok(Ok((target, Ok(false)))) => {
+                    readings.publish_ping(target.id, Some(false));
+                    let printer = PrinterSnmpSnapshot {
+                        machine_id: target.id, name: target.name, info: None,
+                        error: Some("SNMP skipped: printer is offline according to ping".to_string()),
+                        last_checked_at: Local::now().format("%Y-%m-%d %H:%M:%S").to_string(),
+                    };
+                    publish_printer(&snapshot, printer.clone()).await;
+                    printers.push(printer);
+                }
+                Ok(Ok((target, Err(error)))) => {
+                    readings.publish_ping(target.id, None);
+                    let printer = PrinterSnmpSnapshot {
+                        machine_id: target.id, name: target.name, info: None,
+                        error: Some(format!("SNMP skipped: ping check failed: {error}")),
+                        last_checked_at: Local::now().format("%Y-%m-%d %H:%M:%S").to_string(),
+                    };
+                    publish_printer(&snapshot, printer.clone()).await;
+                    printers.push(printer);
+                }
+                Ok(Err(error)) => errors.push(format!("Ping worker failed: {error}")),
+                Err(error) => errors.push(format!("Ping task failed: {error}")),
+            }
+        }
+    } else {
+        let current = snapshot.read().await;
+        for target in targets {
+            let previous = current.printers.iter().find(|item| item.machine_id == target.id).cloned();
+            if previous.as_ref().and_then(|item| item.info.as_ref()).is_some_and(|info| info.snmp_reachable) {
                 online_targets.push(target);
+            } else if let Some(previous) = previous {
+                printers.push(previous);
             }
-            Ok(Ok((target, Ok(false)))) => {
-                readings.publish_ping(target.id, Some(false));
-                let printer = PrinterSnmpSnapshot {
-                    machine_id: target.id,
-                    name: target.name,
-                    info: None,
-                    error: Some("SNMP skipped: printer is offline according to ping".to_string()),
-                    last_checked_at: Local::now().format("%Y-%m-%d %H:%M:%S").to_string(),
-                };
-                publish_printer(&snapshot, printer.clone()).await;
-                printers.push(printer);
-            }
-            Ok(Ok((target, Err(error)))) => {
-                readings.publish_ping(target.id, None);
-                let printer = PrinterSnmpSnapshot {
-                    machine_id: target.id,
-                    name: target.name,
-                    info: None,
-                    error: Some(format!("SNMP skipped: ping check failed: {error}")),
-                    last_checked_at: Local::now().format("%Y-%m-%d %H:%M:%S").to_string(),
-                };
-                publish_printer(&snapshot, printer.clone()).await;
-                printers.push(printer);
-            }
-            Ok(Err(error)) => errors.push(format!("Ping worker failed: {error}")),
-            Err(error) => errors.push(format!("Ping task failed: {error}")),
         }
     }
 
