@@ -21,7 +21,7 @@ type ConsumableMachineCardProps = {
   onRefresh: () => void;
 };
 
-const friendlyCategory = (category: string) => ({
+const categoryLabels: Record<string, string> = {
   toner: "TONERS",
   drum: "DRUM SYSTEM",
   developer: "DEVELOPER SYSTEM",
@@ -30,7 +30,9 @@ const friendlyCategory = (category: string) => ({
   fuser: "FUSER SYSTEM",
   roller: "FEED & MEDIA ROLLERS",
   waste: "WASTE & CLEANING",
-}[category?.toLowerCase()] ?? (category || "OTHER").toUpperCase());
+};
+const friendlyCategory = (category: string) =>
+  categoryLabels[category?.toLowerCase()] ?? (category || "OTHER").toUpperCase();
 
 export default function ConsumableMachineCard({
   machineName,
