@@ -24,6 +24,7 @@ fn copy_sqlite_database(source: &Path, destination: &Path) -> Result<(), String>
         .map_err(|error| format!("Could not initialize SQLite backup for {}: {error}", source.display()))?;
     backup.run_to_completion(128, Duration::from_millis(20), None)
         .map_err(|error| format!("SQLite backup failed for {}: {error}", source.display()))?;
+    drop(backup);
     let integrity: String = destination_connection.query_row("PRAGMA integrity_check", [], |row| row.get(0))
         .map_err(|error| format!("Could not verify backup {}: {error}", destination.display()))?;
     if integrity != "ok" {
@@ -142,7 +143,13 @@ pub fn status(root: &Path) -> Value {
                 .max();
             json!({
                 "success": latest.is_some(),
-                "last_backup_at": latest.as_ref().and_then(|path| path.join("backup_info.json").exists().then(|| path.file_name()?.to_string_lossy().to_string())),
+                "last_backup_at": latest.as_ref().and_then(|path| {
+                    if path.join("backup_info.json").exists() {
+                        path.file_name().map(|name| name.to_string_lossy().to_string())
+                    } else {
+                        None
+                    }
+                }),
                 "backup_directory": latest.map(|path| path.display().to_string()),
                 "today": today
             })
