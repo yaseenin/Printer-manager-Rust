@@ -403,6 +403,26 @@ pub fn probe_serial_number(ip: &str) -> Result<Option<String>, String> {
     Ok(read_serial(ip, DEFAULT_COMMUNITY))
 }
 
+/// Read toner levels independently for scheduled refreshes.
+pub fn probe_toner(ip: &str) -> Result<std::collections::BTreeMap<String, TonerLevel>, String> {
+    ip.parse::<std::net::IpAddr>().map_err(|_| format!("Invalid printer IP address: {ip}"))?;
+    Ok(read_toner(ip, DEFAULT_COMMUNITY))
+}
+
+/// Read paper tray status independently for scheduled refreshes.
+pub fn probe_trays(ip: &str) -> Result<std::collections::BTreeMap<String, PaperTray>, String> {
+    ip.parse::<std::net::IpAddr>().map_err(|_| format!("Invalid printer IP address: {ip}"))?;
+    Ok(read_trays(ip, DEFAULT_COMMUNITY))
+}
+
+/// Read printer alerts and error-state bits independently for scheduled refreshes.
+pub fn probe_errors(ip: &str) -> Result<(Vec<PrinterAlert>, Vec<String>), String> {
+    ip.parse::<std::net::IpAddr>().map_err(|_| format!("Invalid printer IP address: {ip}"))?;
+    let result = read_alerts(ip, DEFAULT_COMMUNITY);
+    let _ = snmp_get_one(ip, "1.3.6.1.2.1.1.1.0", DEFAULT_COMMUNITY, 500, 0);
+    Ok(result)
+}
+
 /// Complete the detailed probe using counter and serial values already read by
 /// the monitoring worker, avoiding duplicate SNMP requests.
 pub fn probe_printer_details_with_serial(
