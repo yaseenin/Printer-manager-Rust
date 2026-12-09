@@ -60,7 +60,7 @@ function PrinterHistoryCharts({data}:{data:{date:string;clicks:number}[]}) {
  return <div className="printer-history-charts">{data.length?<><div className="history-line-chart"><svg viewBox="0 0 100 100" preserveAspectRatio="none" role="img" aria-label="Daily print activity line chart"><line x1="8" y1="92" x2="92" y2="92"/><polyline points={points}/></svg></div><div className="history-bar-chart">{data.map(item=><div className="history-bar-column" key={item.date} title={item.date+": "+item.clicks.toLocaleString()+" clicks"}><span style={{height:Math.max(2,item.clicks/max*100)+"%"}}/><small>{item.date.slice(5)}</small></div>)}</div><div className="history-chart-legend"><span>{data[0].date}</span><strong>{data.reduce((sum,item)=>sum+item.clicks,0).toLocaleString()} clicks</strong><span>{data[data.length-1].date}</span></div></>:<p className="muted-text">No print history available for this period.</p>}</div>;
 }
 function PrinterCard({printer,onOpen}:{printer:Printer;onOpen:(printer:Printer)=>void}) {
- const [expanded,setExpanded]=useState(true); const snmp=printer.snmp;
+ const [expanded,setExpanded]=useState(false); const snmp=printer.snmp;
  const toner=Object.entries(snmp?.toner??{});
  const trays=Object.values(snmp?.trays??{});
  const alerts=[...(snmp?.alerts??[]).map(a=>a.message),...(snmp?.errors??[])];
