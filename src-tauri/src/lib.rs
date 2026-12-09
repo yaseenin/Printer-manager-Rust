@@ -78,6 +78,23 @@ async fn get_engine_status(
     })
 }
 
+#[tauri::command]
+async fn set_monitoring_paused(
+    paused: bool,
+    databases: tauri::State<'_, store::DatabasePaths>,
+    snmp_state: tauri::State<'_, snmp_monitoring::SnmpMonitoringState>,
+    analytics_state: tauri::State<'_, analytics_recorder::AnalyticsRecorderState>,
+) -> Result<(), String> {
+    if paused {
+        snmp_monitoring::stop(snmp_state.inner()).await?;
+        analytics_recorder::stop(analytics_state.inner()).await?;
+    } else {
+        snmp_monitoring::start(databases.inner().clone(), snmp_state.inner()).await?;
+        analytics_recorder::start(databases.inner().clone(), analytics_state.inner()).await?;
+    }
+    Ok(())
+}
+
 /// Inspect an existing SQLite file without modifying it.
 /// Call once for the primary Print Shop database and once for consumables.db.
 #[tauri::command]
@@ -620,6 +637,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             get_engine_status,
+            set_monitoring_paused,
             get_dashboard_data,
             get_machine_list,
             add_printer,
