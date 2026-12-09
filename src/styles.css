@@ -1198,3 +1198,119 @@ tr:hover td { background: var(--accent-wash); }
   border-color: #e7a3a8;
   color: #a4262c;
 }
+
+
+/* Python Maintenance parity: one focused selector panel per printer. */
+.consumable-machine-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: start;
+  gap: 14px;
+}
+.consumable-machine-card {
+  display: flex;
+  flex-direction: column;
+  gap: 13px;
+  padding: 14px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+.consumable-machine-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0;
+  padding: 0 0 12px;
+  border-bottom: 1px solid var(--border);
+}
+.consumable-machine-heading h3 {
+  margin: 4px 0 3px;
+  color: var(--text);
+  font-size: 14px;
+  line-height: 1.35;
+}
+.consumable-machine-heading small {
+  color: var(--muted);
+  font-size: 11px;
+}
+.consumable-current-counter {
+  display: grid;
+  gap: 4px;
+  flex: 0 0 auto;
+  text-align: right;
+}
+.consumable-current-counter span,
+.consumable-machine-field > span,
+.consumable-machine-info span {
+  color: var(--muted);
+  font-size: 10px;
+}
+.consumable-current-counter strong {
+  color: var(--text);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.consumable-machine-controls {
+  display: grid;
+  gap: 10px;
+}
+.consumable-machine-field {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+.consumable-machine-field select {
+  width: 100%;
+  min-width: 0;
+  min-height: 34px;
+  padding: 6px 9px;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  background: var(--surface-raised);
+  color: var(--text);
+  font: inherit;
+  font-size: 11px;
+}
+.consumable-machine-info {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.consumable-machine-info > div {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  padding: 9px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface-soft);
+}
+.consumable-machine-info strong {
+  color: var(--text);
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.consumable-machine-info .consumable-machine-note {
+  grid-column: 1 / -1;
+}
+.consumable-machine-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+  margin-top: auto;
+}
+.consumable-machine-actions button {
+  min-width: 0;
+  min-height: 33px;
+  padding: 7px 8px;
+  font-size: 10px;
+}
+@media (max-width: 1250px) {
+  .consumable-machine-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 760px) {
+  .consumable-machine-grid { grid-template-columns: minmax(0, 1fr); }
+}
