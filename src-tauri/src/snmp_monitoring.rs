@@ -344,9 +344,13 @@ async fn poll_cycle(
                     trays: std::collections::BTreeMap::new(), alerts: Vec::new(), errors: Vec::new(),
                 });
                 info.ip = ip.clone();
-                info.snmp_reachable = true;
+                let counter_found = counter.is_some();
+                let serial_found = serial.is_some();
                 if let Some(value) = counter { info.total_impressions = Some(value); }
                 if let Some(value) = serial { info.serial_number = Some(value); }
+                if read_counter {
+                    info.snmp_reachable = snmp::probe_snmp_reachable(&ip)? || counter_found || serial_found;
+                }
                 if read_toner { info.toner = snmp::probe_toner(&ip)?; }
                 if read_trays { info.trays = snmp::probe_trays(&ip)?; }
                 if read_errors {
