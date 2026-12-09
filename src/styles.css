@@ -1363,6 +1363,24 @@ tr:hover td { background: var(--accent-wash); }
 }
 
 
+
+
+/* Overview activity chart: reduce height and improve label readability. */
+.summary-card .bar-chart {
+  min-height: 118px;
+  padding-top: 6px;
+}
+.summary-card .bar-track {
+  height: 82px;
+}
+.summary-card .bar-column strong {
+  font-size: 12px;
+}
+.summary-card .bar-column small {
+  margin-top: 5px;
+  font-size: 11px;
+}
+
 /* Overview: inline fleet figures share the connection-status text scale. */
 .overview-topbar .top-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
 .overview-inline-stats { display: flex; align-items: center; flex-wrap: wrap; gap: 14px; color: var(--muted-strong); font-size: 11px; line-height: 1.2; white-space: nowrap; }
