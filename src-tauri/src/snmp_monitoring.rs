@@ -348,6 +348,7 @@ async fn poll_cycle(
 pub async fn start(paths: store::DatabasePaths, state: &SnmpMonitoringState, readings: SharedPrinterReadings) -> Result<(), String> {
     let mut task_slot = state.task.lock().await;
     if task_slot.as_ref().is_some_and(|task| !task.is_finished()) { return Ok(()); }
+    readings.clear();
     let snapshot = state.snapshot.clone();
     let interval_seconds = state.interval_seconds.clone();
     {
