@@ -79,6 +79,7 @@ pub struct PrinterSnmpSnapshot {
 pub struct SnmpMonitoringSnapshot {
     pub running: bool,
     pub interval_seconds: u64,
+    pub counter_updated: bool,
     pub printer_count: usize,
     pub last_cycle_at: Option<String>,
     pub updated_at: Option<String>,
@@ -435,6 +436,7 @@ pub async fn start(paths: store::DatabasePaths, state: &SnmpMonitoringState, rea
                 if errors_due { last_errors = completed_at; }
                 let mut current = snapshot.write().await;
                 current.printer_count = printers.len();
+                current.counter_updated = counter_due;
                 current.printers = printers;
                 current.last_cycle_at = Some(Local::now().format("%Y-%m-%d %H:%M:%S").to_string());
                 current.updated_at = Some(Local::now().format("%Y-%m-%d %H:%M:%S%.3f").to_string());
