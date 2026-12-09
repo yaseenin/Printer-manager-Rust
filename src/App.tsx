@@ -106,7 +106,7 @@ export default function App() {
  const [restoreBusy,setRestoreBusy]=useState(false);
  const [restoreMessage,setRestoreMessage]=useState("");
  const [engine,setEngine]=useState<Engine|null>(null);
- const [snmpState,setSnmpState]=useState<{running:boolean;interval_seconds:number;printer_count:number;last_cycle_at?:string;updated_at?:string;last_error?:string;printers:SnmpItem[]}|null>(null);
+ const [snmpState,setSnmpState]=useState<{running:boolean;interval_seconds:number;counter_updated?:boolean;printer_count:number;last_cycle_at?:string;updated_at?:string;last_error?:string;printers:SnmpItem[]}|null>(null);
  const [busy,setBusy]=useState(false); const [error,setError]=useState("");
  const [monitoringPaused,setMonitoringPaused]=useState(false); const [pauseBusy,setPauseBusy]=useState(false);
  const [range,setRange]=useState(7); const [snmpRefreshSeconds,setSnmpRefreshSeconds]=useState(([5,15,30,60,120,300,600,900].includes(Number(localStorage.getItem("pm.snmpRefreshSeconds"))) ? Number(localStorage.getItem("pm.snmpRefreshSeconds")) : 60));
@@ -147,7 +147,7 @@ export default function App() {
     invoke<{hour:number|null;clicks:number}>("get_analytics_peak"),
     invoke<Consumable[]>("get_consumables_data"),invoke<ConsumableLog[]>("get_consumable_logs"),
     invoke<DbStatus>("get_database_paths"),invoke<Engine>("get_engine_status"),
-    invoke<{running:boolean;interval_seconds:number;printer_count:number;last_cycle_at?:string;updated_at?:string;last_error?:string;printers:SnmpItem[]}>("get_snmp_monitoring_status"),
+    invoke<{running:boolean;interval_seconds:number;counter_updated?:boolean;printer_count:number;last_cycle_at?:string;updated_at?:string;last_error?:string;printers:SnmpItem[]}>("get_snmp_monitoring_status"),
     invoke<Daily>("get_analytics_daily",{days:dashboardDays})
    ]);
    const [d,p,da,h,lv,pk,cs,lg,ds,en,sm,dd]=tasks;
@@ -214,9 +214,10 @@ export default function App() {
   if(monitoringPaused)return;
   let active=true;
   let unlisten:(()=>void)|undefined;
-  void listen<{running:boolean;interval_seconds:number;printer_count:number;last_cycle_at?:string;updated_at?:string;last_error?:string;printers:SnmpItem[]}>("snmp-cycle-complete",async(event)=>{
+  void listen<{running:boolean;interval_seconds:number;counter_updated?:boolean;printer_count:number;last_cycle_at?:string;updated_at?:string;last_error?:string;printers:SnmpItem[]}>("snmp-cycle-complete",async(event)=>{
    if(!active)return;
    setSnmpState(event.payload);
+   if(!event.payload.counter_updated)return;
    try{
     const [updatedPrinters,updatedDashboardDaily]=await Promise.all([invoke<Printer[]>("get_machine_list"),invoke<Daily>("get_analytics_daily",{days:dashboardDays})]);
     if(!active)return;
