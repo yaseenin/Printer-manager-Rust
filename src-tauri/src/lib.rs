@@ -81,6 +81,7 @@ async fn get_engine_status(
 #[tauri::command]
 async fn set_monitoring_paused(
     paused: bool,
+    app: tauri::AppHandle,
     databases: tauri::State<'_, store::DatabasePaths>,
     snmp_state: tauri::State<'_, snmp_monitoring::SnmpMonitoringState>,
     analytics_state: tauri::State<'_, analytics_recorder::AnalyticsRecorderState>,
@@ -90,7 +91,7 @@ async fn set_monitoring_paused(
         snmp_monitoring::stop(snmp_state.inner()).await?;
         analytics_recorder::stop(analytics_state.inner()).await?;
     } else {
-        snmp_monitoring::start(databases.inner().clone(), snmp_state.inner(), readings.inner().clone()).await?;
+        snmp_monitoring::start(databases.inner().clone(), snmp_state.inner(), readings.inner().clone(), app.clone()).await?;
         analytics_recorder::start(databases.inner().clone(), analytics_state.inner(), readings.inner().clone()).await?;
     }
     Ok(())
@@ -514,7 +515,7 @@ pub fn run() {
 
             let snmp_state = app.state::<snmp_monitoring::SnmpMonitoringState>();
             let shared_readings = app.state::<snmp_monitoring::SharedPrinterReadings>();
-            tauri::async_runtime::block_on(snmp_monitoring::start(database_paths.clone(), snmp_state.inner(), shared_readings.inner().clone()))
+            tauri::async_runtime::block_on(snmp_monitoring::start(database_paths.clone(), snmp_state.inner(), shared_readings.inner().clone(), app.handle().clone()))
                 .map_err(std::io::Error::other)?;
 
             let analytics_state = app.state::<analytics_recorder::AnalyticsRecorderState>();
