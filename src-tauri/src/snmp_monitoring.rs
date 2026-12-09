@@ -25,6 +25,10 @@ pub struct SharedPrinterReadings {
 }
 
 impl SharedPrinterReadings {
+    pub fn clear(&self) {
+        self.entries.write().unwrap_or_else(|error| error.into_inner()).clear();
+    }
+
     fn publish_ping(&self, machine_id: i64, online: Option<bool>) {
         self.entries.write().unwrap_or_else(|error| error.into_inner()).insert(machine_id, CachedPrinterReading {
             online, counter: None, counter_checked: online != Some(true), checked_at: Instant::now(),
