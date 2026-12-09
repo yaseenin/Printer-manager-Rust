@@ -108,6 +108,7 @@ export default function App() {
  const [engine,setEngine]=useState<Engine|null>(null);
  const [snmpState,setSnmpState]=useState<{running:boolean;interval_seconds:number;printer_count:number;last_cycle_at?:string;updated_at?:string;last_error?:string;printers:SnmpItem[]}|null>(null);
  const [busy,setBusy]=useState(false); const [error,setError]=useState("");
+ const [monitoringPaused,setMonitoringPaused]=useState(false); const [pauseBusy,setPauseBusy]=useState(false);
  const [range,setRange]=useState(7); const [snmpRefreshSeconds,setSnmpRefreshSeconds]=useState(([5,15,30,60].includes(Number(localStorage.getItem("pm.snmpRefreshSeconds"))) ? Number(localStorage.getItem("pm.snmpRefreshSeconds")) : 60));
  const [analyticsFrom,setAnalyticsFrom]=useState(()=>dateOffset(6)); const [analyticsTo,setAnalyticsTo]=useState(()=>dateOffset(0));
  const [analyticsAppliedFrom,setAnalyticsAppliedFrom]=useState(()=>dateOffset(6)); const [analyticsAppliedTo,setAnalyticsAppliedTo]=useState(()=>dateOffset(0));
@@ -166,11 +167,11 @@ export default function App() {
    setBusy(false);
   }
  },[range,dashboardDays]);
- useEffect(()=>{void refresh();},[refresh]);
+ useEffect(()=>{if(!monitoringPaused)void refresh();},[refresh,monitoringPaused]);
  useEffect(()=>{let unlisten:(()=>void)|undefined;void listen("tray-refresh",()=>{void refresh();}).then(fn=>{unlisten=fn;});return()=>{unlisten?.();};},[refresh]);
- useEffect(()=>{let cancelled=false;const loadBackupData=async()=>{try{const [status,result]=await Promise.all([invoke<NonNullable<typeof backupStatus>>("get_database_backup_status"),invoke<{backups:{id:string;created_at:string;primary_bytes:number;consumables_bytes:number}[]}>("get_database_backups")]);if(!cancelled){setBackupStatus(status);setBackupSets(result.backups);setRestoreBackupId(current=>current||result.backups[0]?.id||"");}}catch(e){if(!cancelled)setError(String(e));}};void loadBackupData();const timer=window.setInterval(()=>void loadBackupData(),30000);return()=>{cancelled=true;window.clearInterval(timer);};},[]);
+ useEffect(()=>{if(monitoringPaused)return;let cancelled=false;const loadBackupData=async()=>{try{const [status,result]=await Promise.all([invoke<NonNullable<typeof backupStatus>>("get_database_backup_status"),invoke<{backups:{id:string;created_at:string;primary_bytes:number;consumables_bytes:number}[]}>("get_database_backups")]);if(!cancelled){setBackupStatus(status);setBackupSets(result.backups);setRestoreBackupId(current=>current||result.backups[0]?.id||"");}}catch(e){if(!cancelled)setError(String(e));}};void loadBackupData();const timer=window.setInterval(()=>void loadBackupData(),30000);return()=>{cancelled=true;window.clearInterval(timer);};},[monitoringPaused]);
  useEffect(()=>{
-  if(section!=="Analytics")return;
+  if(section!=="Analytics"||monitoringPaused)return;
   let cancelled=false;
   const load=async()=>{
    setAnalyticsLoading(true);
@@ -183,9 +184,9 @@ export default function App() {
   void load();
   const timer=window.setInterval(()=>void load(),60000);
   return()=>{cancelled=true;window.clearInterval(timer);};
- },[section,analyticsAppliedFrom,analyticsAppliedTo,analyticsMachine]);
+ },[section,analyticsAppliedFrom,analyticsAppliedTo,analyticsMachine,monitoringPaused]);
  useEffect(()=>{
-  if(section!=="Analytics")return;
+  if(section!=="Analytics"||monitoringPaused)return;
   let cancelled=false;
   const loadLiveToday=async()=>{
    setLiveTodayLoading(true);
@@ -196,21 +197,21 @@ export default function App() {
   void loadLiveToday();
   const timer=window.setInterval(()=>void loadLiveToday(),30000);
   return()=>{cancelled=true;window.clearInterval(timer);};
- },[section]);
+ },[section,monitoringPaused]);
  useEffect(()=>{
-  if(section!=="Reports")return;
+  if(section!=="Reports"||monitoringPaused)return;
   try{
    const cached=localStorage.getItem("pm.reports.cache");
    if(cached){const parsed=JSON.parse(cached) as {rows:Report[];loadedAt:string};if(Array.isArray(parsed.rows)){setReports(parsed.rows);setReportLoadedAt(parsed.loadedAt||"Cached data");}}
   }catch{}
   void loadReports();
- },[section]);
+ },[section,monitoringPaused]);
  useEffect(()=>{void invoke("set_snmp_poll_interval",{seconds:snmpRefreshSeconds}).then(()=>setSnmpState(current=>current?{...current,interval_seconds:snmpRefreshSeconds}:current)).catch(e=>setError(String(e)));localStorage.setItem("pm.snmpRefreshSeconds",String(snmpRefreshSeconds));},[snmpRefreshSeconds]);
  const lastSnmpCycle=useRef("");
  const lastSnmpUpdate=useRef("");
  const lastSnmpInterval=useRef(0);
  const snmpStatusRequest=useRef(false);
- useEffect(()=>{const timer=window.setInterval(async()=>{if(snmpStatusRequest.current)return;snmpStatusRequest.current=true;try{const status=await invoke<{running:boolean;interval_seconds:number;printer_count:number;last_cycle_at?:string;updated_at?:string;last_error?:string;printers:SnmpItem[]}>("get_snmp_monitoring_status");if(status.updated_at!==lastSnmpUpdate.current||status.interval_seconds!==lastSnmpInterval.current){setSnmpState(status);lastSnmpUpdate.current=status.updated_at??"";lastSnmpInterval.current=status.interval_seconds;}if(status.last_cycle_at&&status.last_cycle_at!==lastSnmpCycle.current){lastSnmpCycle.current=status.last_cycle_at;const [updatedPrinters,updatedDashboardDaily]=await Promise.all([invoke<Printer[]>("get_machine_list"),invoke<Daily>("get_analytics_daily",{days:dashboardDays})]);const online=updatedPrinters.filter(printer=>printer.online).length;setDashboard({total_machines:updatedPrinters.length,online,offline:updatedPrinters.length-online,today_prints:updatedDashboardDaily.data[updatedDashboardDaily.data.length-1]?.clicks??0,last_sync:new Date().toLocaleString()});setPrinters(updatedPrinters);setDashboardDaily(updatedDashboardDaily);}}catch(e){setError(String(e));}finally{snmpStatusRequest.current=false;}},2000);return()=>window.clearInterval(timer);},[]);
+ useEffect(()=>{if(monitoringPaused)return;const timer=window.setInterval(async()=>{if(snmpStatusRequest.current)return;snmpStatusRequest.current=true;try{const status=await invoke<{running:boolean;interval_seconds:number;printer_count:number;last_cycle_at?:string;updated_at?:string;last_error?:string;printers:SnmpItem[]}>("get_snmp_monitoring_status");if(status.updated_at!==lastSnmpUpdate.current||status.interval_seconds!==lastSnmpInterval.current){setSnmpState(status);lastSnmpUpdate.current=status.updated_at??"";lastSnmpInterval.current=status.interval_seconds;}if(status.last_cycle_at&&status.last_cycle_at!==lastSnmpCycle.current){lastSnmpCycle.current=status.last_cycle_at;const [updatedPrinters,updatedDashboardDaily]=await Promise.all([invoke<Printer[]>("get_machine_list"),invoke<Daily>("get_analytics_daily",{days:dashboardDays})]);const online=updatedPrinters.filter(printer=>printer.online).length;setDashboard({total_machines:updatedPrinters.length,online,offline:updatedPrinters.length-online,today_prints:updatedDashboardDaily.data[updatedDashboardDaily.data.length-1]?.clicks??0,last_sync:new Date().toLocaleString()});setPrinters(updatedPrinters);setDashboardDaily(updatedDashboardDaily);}}catch(e){setError(String(e));}finally{snmpStatusRequest.current=false;}},2000);return()=>window.clearInterval(timer);},[monitoringPaused]);
  useEffect(()=>{document.documentElement.dataset.theme=theme;localStorage.setItem("pm.theme",theme);},[theme]);
  useEffect(()=>{localStorage.setItem("pm.paperAlerts",JSON.stringify(paperAlertSettings));},[paperAlertSettings]);
  useEffect(()=>{if(!snmpState)return;for(const item of snmpState.printers){for(const [key,tray] of Object.entries(item.info?.trays??{})){const id=item.machine_id+":"+key;const current=tray.status;const previous=previousTrayStates.current[id];const message=item.name+" · "+tray.name+" is empty";const printerSetting=paperAlertSettings.printers[String(item.machine_id)];const enabled=printerSetting?.enabled!==false&&printerSetting?.trays?.[key]!==false;if(current==="ok"){setPaperAlertMessages(alerts=>alerts.filter(alert=>alert!==message));}else if(paperAlertSettings.enabled&&enabled&&current==="empty"&&previous!=="empty"){setPaperAlertMessages(alerts=>[message,...alerts].slice(0,12));if("Notification" in window&&Notification.permission==="granted")new Notification("Printer paper alert",{body:message});}previousTrayStates.current[id]=current;}}},[snmpState,paperAlertSettings]);
@@ -376,18 +377,28 @@ export default function App() {
  function applyAnalyticsRange(){if(!analyticsFrom||!analyticsTo||analyticsTo<analyticsFrom){setError("Choose a valid date range. The To date must be the same as or later than From.");return;}setAnalyticsAppliedFrom(analyticsFrom);setAnalyticsAppliedTo(analyticsTo);setError("");}
  function updatePaperAlertSettings(update:(current:typeof paperAlertSettings)=>typeof paperAlertSettings){setPaperAlertSettings(current=>update(current));}
  async function requestPaperNotifications(){if("Notification" in window&&Notification.permission==="default"){const permission=await Notification.requestPermission();if(permission!=="granted")setError("Windows notifications were not enabled. In-app paper alerts remain available.");}}
+ async function toggleMonitoringPause(){
+  const nextPaused=!monitoringPaused;
+  setPauseBusy(true);
+  try{
+   await invoke("set_monitoring_paused",{paused:nextPaused});
+   setMonitoringPaused(nextPaused);
+   setSnmpState(current=>current?{...current,running:!nextPaused}:current);
+  }catch(e){setError(String(e));}
+  finally{setPauseBusy(false);}
+ }
  const refreshPrinterList=useCallback(async()=>{
   try{const updated=await invoke<Printer[]>("get_machine_list");setPrinters(updated);return updated;}
   catch(e){setError(String(e));throw e;}
  },[]);
  useEffect(()=>{
   localStorage.setItem("pm.machineRefreshMode",machineRefreshMode);
-  if(machineRefreshMode==="off")return;
+  if(monitoringPaused||machineRefreshMode==="off")return;
   const seconds=Number(machineRefreshMode);
   if(![30,60,120].includes(seconds))return;
   const timer=window.setInterval(()=>{void refreshPrinterList().catch(()=>{});},seconds*1000);
   return()=>window.clearInterval(timer);
- },[machineRefreshMode,refreshPrinterList]);
+ },[machineRefreshMode,refreshPrinterList,monitoringPaused]);
  useEffect(()=>{
   if(!selectedPrinter)return;
   let active=true;
@@ -428,7 +439,7 @@ export default function App() {
  const activePrinter=printers.length;
  return <div className="app-shell">
   <aside className="sidebar"><div className="brand"><div className="brand-mark">P</div><div><div className="brand-title">Printer Manager</div><div className="brand-subtitle">LOCAL FLEET CONTROL</div></div></div><div className="nav-label">WORKSPACE</div><nav aria-label="Main navigation">{sections.map(s=><button className={section===s?"nav-item active":"nav-item"} key={s} onClick={()=>setSection(s)}><span className="nav-indicator"/>{s}</button>)}</nav>{paperAlertMessages.length>0&&<div className="sidebar-paper-alerts"><strong>Paper empty alerts</strong>{paperAlertMessages.map((message,index)=><div key={index}>⚠ {message}</div>)}<button onClick={()=>setPaperAlertMessages([])}>Dismiss all</button></div>}<div className="sidebar-footer"><span className={"status-dot "+(db?.primary_exists?"good":"")}/>{db?.primary_exists?"Database connected":"Database unavailable"}</div></aside>
-  <main className="main-content"><input ref={printerIconInput} type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={e=>{handlePrinterIconSelection(e.target.files?.[0]??null);e.currentTarget.value="";}}/><header className={section==="Overview"?"topbar overview-topbar":"topbar"}><div><div className="eyebrow">PRINT SHOP OPERATIONS</div><h1>{section}</h1></div><div className="top-actions"><span className="connection-status"><i className={"status-dot "+(db?.primary_exists?"good":"")}/>{db?.primary_exists?"SQLite connected":"Database disconnected"}</span>{section==="Overview"&&<div className="overview-inline-stats"><span>Printers <strong>{n(dashboard?.total_machines)}</strong></span><span>Online <strong className="green-text">{n(dashboard?.online)}</strong></span><span>Offline <strong className="red-text">{n(dashboard?.offline)}</strong></span><span>Today’s prints <strong>{n(dashboard?.today_prints)}</strong></span></div>}<button className="refresh-button" onClick={()=>void refresh()} disabled={busy}>{busy?"Refreshing…":"↻ Refresh"}</button></div></header>
+  <main className="main-content"><input ref={printerIconInput} type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={e=>{handlePrinterIconSelection(e.target.files?.[0]??null);e.currentTarget.value="";}}/><header className={section==="Overview"?"topbar overview-topbar":"topbar"}><div><div className="eyebrow">PRINT SHOP OPERATIONS</div><h1>{section}</h1></div><div className="top-actions"><span className="connection-status"><i className={"status-dot "+(db?.primary_exists?"good":"")}/>{db?.primary_exists?"SQLite connected":"Database disconnected"}</span>{section==="Overview"&&<div className="overview-inline-stats"><span>Printers <strong>{n(dashboard?.total_machines)}</strong></span><span>Online <strong className="green-text">{n(dashboard?.online)}</strong></span><span>Offline <strong className="red-text">{n(dashboard?.offline)}</strong></span><span>Today’s prints <strong>{n(dashboard?.today_prints)}</strong></span></div>}<button className="refresh-button" onClick={()=>void refresh()} disabled={busy}>{busy?"Refreshing…":"↻ Refresh"}</button><button className="secondary-button" onClick={()=>void toggleMonitoringPause()} disabled={pauseBusy} title="Pause or resume automatic printer polling and analytics readings">{pauseBusy?"Please wait…":monitoringPaused?"▶ Resume":"Ⅱ Pause"}</button></div></header>
   {error&&<div className="error-banner"><span>{error}</span><button onClick={()=>setError("")}>×</button></div>}
   {section==="Overview"&&<><section className="summary-card"><div className="summary-heading"><div><span className="eyebrow">PRINT ACTIVITY SUMMARY</span><h3>Last {dashboardDays} days · All printers</h3></div><span className="summary-period">{n((dashboardDaily?.data??[]).reduce((sum,item)=>sum+item.clicks,0))} total impressions</span></div><BarChart data={dashboardDaily?.data??[]}/></section><section className="fleet-controls"><div className="filter-group"><button className={dashboardFilter==="All"?"filter-button selected":"filter-button"} onClick={()=>setDashboardFilter("All")}>All</button><button className={dashboardFilter==="Online"?"filter-button selected":"filter-button"} onClick={()=>setDashboardFilter("Online")}>Online</button><button className={dashboardFilter==="Offline"?"filter-button selected":"filter-button"} onClick={()=>setDashboardFilter("Offline")}>Offline</button></div><label className="sort-control">Sort:<select value={dashboardSort} onChange={e=>setDashboardSort(e.target.value)}><option value="clicks-desc">Selected day clicks high→low</option><option value="clicks-asc">Selected day clicks low→high</option><option value="online-first">Online first</option><option value="offline-first">Offline first</option><option value="name-asc">By Name A→Z</option><option value="name-desc">By Name Z→A</option></select></label><span className="device-count">{dashboardFilter==="All"?fleet.length:dashboardFleet.length} Devices · {fleet.filter(p=>p.online).length} Online</span></section><section className="dashboard-printer-grid">{dashboardFleet.map(p=><PrinterCard printer={p} key={p.id} onOpen={setSelectedPrinter}/>)}</section>{!dashboardFleet.length&&<div className="empty-fleet"><div className="empty-printer-icon">▤</div><h3>No printers to display</h3><p>Change the Online/Offline filter or add a printer from the Printers section.</p><button className="primary-button" onClick={()=>setSection("Printers")}>Manage printers</button></div>}</>}
   {section==="Printers"&&<><section className="fleet-toolbar"><div className="toolbar-title"><span className="eyebrow">DEVICE FLEET</span><h2>{activePrinter} configured printers</h2></div><div className="panel-actions"><span className="muted-text">SNMP refresh: {snmpState?.interval_seconds??60}s</span><button className="secondary-button" onClick={()=>void refreshPrinterList()} disabled={busy}>↻ Refresh list</button><button className="primary-button" onClick={()=>setShowAddPrinter(!showAddPrinter)}>{showAddPrinter?"Close":"＋ Add Printer"}</button></div></section><section className="printer-list-controls"><label className="printer-search">Search printers<input value={printerSearch} onChange={e=>setPrinterSearch(e.target.value)} placeholder="Name, brand, model, IP or serial…"/></label><label className="sort-control">Sort:<select value={printerSort} onChange={e=>setPrinterSort(e.target.value)}><option value="name-asc">Name A–Z</option><option value="name-desc">Name Z–A</option><option value="online-first">Online first</option><option value="offline-first">Offline first</option><option value="clicks-desc">Today clicks high–low</option><option value="clicks-asc">Today clicks low–high</option><option value="total-desc">Total counter high–low</option><option value="total-asc">Total counter low–high</option></select></label><label className="sort-control">Auto-refresh list:<select value={machineRefreshMode} onChange={e=>setMachineRefreshMode(e.target.value)}><option value="off">Off</option><option value="30">30 seconds</option><option value="60">60 seconds</option><option value="120">120 seconds</option></select></label><span className="muted-text">{filteredPrinterFleet.length} of {fleet.length} printers shown</span></section>{showAddPrinter&&<section className="panel add-printer-panel"><div className="panel-heading"><div><span className="eyebrow">DEVICE CONFIGURATION</span><h2>Add new printer</h2></div></div><form className="add-printer-form" onSubmit={addPrinter}><label>Printer name<input value={newPrinter.name} onChange={e=>setNewPrinter({...newPrinter,name:e.target.value})} required placeholder="e.g. Xerox C550"/></label><label>Brand<input value={newPrinter.brand} onChange={e=>setNewPrinter({...newPrinter,brand:e.target.value})} placeholder="e.g. Xerox"/></label><label>Model<input value={newPrinter.model} onChange={e=>setNewPrinter({...newPrinter,model:e.target.value})} placeholder="e.g. C550"/></label><label>IP address<input value={newPrinter.ip} onChange={e=>setNewPrinter({...newPrinter,ip:e.target.value})} required placeholder="e.g. 192.168.1.50"/></label><div className="printer-icon-picker"><span>Printer icon</span><div className="printer-icon-preview">{printerIconPreview?<img src={printerIconPreview} alt="Selected printer icon"/>:"▤"}</div><button type="button" className="secondary-button" onClick={()=>{setIconTarget("new");printerIconInput.current?.click();}}>Browse image…</button>{pendingPrinterIcon&&<button type="button" className="text-button" onClick={()=>{setPendingPrinterIcon(null);setPrinterIconPreview("");}}>Remove</button>}<small>PNG, JPG or WebP · max 2 MB · copied into project data/printer-icons</small></div><label>Printer type<select value={newPrinter.isColor} onChange={e=>setNewPrinter({...newPrinter,isColor:e.target.value})}><option value="1">Color</option><option value="0">Black & white</option></select></label><div className="add-printer-actions"><button type="button" className="secondary-button" onClick={()=>setShowAddPrinter(false)}>Cancel</button><button type="submit" className="primary-button">Save printer</button></div></form><p className="muted-text">The printer is inserted into your existing machines table. No database schema changes are made.</p></section>}<section className="printer-grid">{filteredPrinterFleet.map(p=><PrinterCard printer={p} key={p.id} onOpen={setSelectedPrinter}/>)}</section>{!filteredPrinterFleet.length&&<div className="empty-fleet"><h3>{printerSearch?"No matching printers":"No printer records loaded"}</h3><p>{printerSearch?"Try another printer name, brand, model, IP address or serial number.":"Check that the original SQLite database is in the configured data folder."}</p></div>}</>}
