@@ -424,9 +424,7 @@ pub fn probe_trays(ip: &str) -> Result<std::collections::BTreeMap<String, PaperT
 /// Read printer alerts and error-state bits independently for scheduled refreshes.
 pub fn probe_errors(ip: &str) -> Result<(Vec<PrinterAlert>, Vec<String>), String> {
     ip.parse::<std::net::IpAddr>().map_err(|_| format!("Invalid printer IP address: {ip}"))?;
-    let result = read_alerts(ip, DEFAULT_COMMUNITY);
-    let _ = snmp_get_one(ip, "1.3.6.1.2.1.1.1.0", DEFAULT_COMMUNITY, 500, 0);
-    Ok(result)
+    Ok(read_alerts(ip, DEFAULT_COMMUNITY))
 }
 
 /// Complete the detailed probe using counter and serial values already read by
