@@ -251,10 +251,6 @@ fn record_machine(conn: &Connection, machine: &store::ActivePrinter, slot: Naive
     let counter = match cached {
         Some(CachedPrinterReading { online: Some(false), .. }) => return Ok(()),
         Some(CachedPrinterReading { online: Some(true), counter: Some(counter), counter_checked: true, .. }) => counter,
-        Some(CachedPrinterReading { online: Some(true), counter_checked: true, counter: None, .. }) => {
-            tracing::debug!("SNMP counter read already failed for {} ({}) in the shared monitoring cycle", machine.name, machine.ip);
-            return Ok(());
-        }
         _ => {
             // Preserve the original independent check when no fresh shared result exists.
             match ping::check_printer(&machine.ip) {
