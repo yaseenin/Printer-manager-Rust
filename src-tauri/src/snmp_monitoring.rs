@@ -1,13 +1,65 @@
 use crate::{snmp, store};
 use chrono::Local;
 use serde::Serialize;
-use std::{sync::{Arc, atomic::{AtomicU64, Ordering}}, time::Duration};
+use std::{collections::HashMap, sync::{Arc, RwLock as StdRwLock, atomic::{AtomicU64, Ordering}}, time::{Duration, Instant}};
 use tokio::sync::{Mutex, RwLock, Semaphore};
 use tokio::task::{JoinHandle, JoinSet};
 use tokio::time::timeout;
 
 const POLL_INTERVAL_SECONDS: u64 = 60;
 const MAX_CONCURRENT_SNMP: usize = 5;
+
+/// In-memory readings shared by SNMP monitoring and analytics.
+/// This cache does not write to or change the database.
+#[derive(Debug, Clone, Copy)]
+pub struct CachedPrinterReading {
+    pub online: Option<bool>,
+    pub counter: Option<u64>,
+    pub counter_checked: bool,
+    checked_at: Instant,
+}
+
+#[derive(Clone, Default)]
+pub struct SharedPrinterReadings {
+    entries: Arc<StdRwLock<HashMap<i64, CachedPrinterReading>>>,
+}
+
+impl SharedPrinterReadings {
+    fn publish_ping(&self, machine_id: i64, online: Option<bool>) {
+        self.entries.write().unwrap_or_else(|error| error.into_inner()).insert(machine_id, CachedPrinterReading {
+            online, counter: None, counter_checked: online != Some(true), checked_at: Instant::now(),
+        });
+    }
+
+    fn publish_counter(&self, machine_id: i64, counter: Option<u64>) {
+        let mut entries = self.entries.write().unwrap_or_else(|error| error.into_inner());
+        let reading = entries.entry(machine_id).or_insert(CachedPrinterReading {
+            online: Some(true), counter: None, counter_checked: false, checked_at: Instant::now(),
+        });
+        reading.online = Some(true);
+        reading.counter = counter;
+        reading.counter_checked = true;
+        reading.checked_at = Instant::now();
+    }
+
+    /// Wait briefly for the current SNMP cycle to finish this printer's counter read.
+    pub fn wait_for_fresh_reading(&self, machine_id: i64, max_age: Duration, wait_limit: Duration) -> Option<CachedPrinterReading> {
+        let deadline = Instant::now() + wait_limit;
+        loop {
+            let reading = self.entries.read().unwrap_or_else(|error| error.into_inner())
+                .get(&machine_id).copied()
+                .filter(|reading| reading.checked_at.elapsed() <= max_age);
+            if let Some(reading) = reading {
+                if reading.counter_checked || reading.online != Some(true) || Instant::now() >= deadline {
+                    return Some(reading);
+                }
+            } else if Instant::now() >= deadline {
+                return None;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+}
 
 #[derive(Debug, Clone, Serialize)]
 pub struct PrinterSnmpSnapshot {
@@ -94,6 +146,7 @@ async fn publish_counter(
 async fn poll_cycle(
     paths: store::DatabasePaths,
     snapshot: Arc<RwLock<SnmpMonitoringSnapshot>>,
+    readings: SharedPrinterReadings,
 ) -> (Vec<PrinterSnmpSnapshot>, Vec<String>) {
     let targets = match tauri::async_runtime::spawn_blocking({
         let paths = paths.clone();
@@ -126,8 +179,12 @@ async fn poll_cycle(
     let mut online_targets = Vec::new();
     while let Some(result) = ping_workers.join_next().await {
         match result {
-            Ok(Ok((target, Ok(true)))) => online_targets.push(target),
+            Ok(Ok((target, Ok(true)))) => {
+                readings.publish_ping(target.id, Some(true));
+                online_targets.push(target);
+            }
             Ok(Ok((target, Ok(false)))) => {
+                readings.publish_ping(target.id, Some(false));
                 let printer = PrinterSnmpSnapshot {
                     machine_id: target.id,
                     name: target.name,
@@ -139,6 +196,7 @@ async fn poll_cycle(
                 printers.push(printer);
             }
             Ok(Ok((target, Err(error)))) => {
+                readings.publish_ping(target.id, None);
                 let printer = PrinterSnmpSnapshot {
                     machine_id: target.id,
                     name: target.name,
@@ -173,6 +231,7 @@ async fn poll_cycle(
     while let Some(result) = counter_workers.join_next().await {
         match result {
             Ok(Ok((target, counter))) => {
+                readings.publish_counter(target.id, counter);
                 counters.insert(target.id, counter);
                 if let Some(value) = counter {
                     publish_counter(&snapshot, &target, value).await;
@@ -282,7 +341,7 @@ async fn poll_cycle(
 
     (printers, errors)
 }
-pub async fn start(paths: store::DatabasePaths, state: &SnmpMonitoringState) -> Result<(), String> {
+pub async fn start(paths: store::DatabasePaths, state: &SnmpMonitoringState, readings: SharedPrinterReadings) -> Result<(), String> {
     let mut task_slot = state.task.lock().await;
     if task_slot.as_ref().is_some_and(|task| !task.is_finished()) { return Ok(()); }
     let snapshot = state.snapshot.clone();
@@ -295,7 +354,7 @@ pub async fn start(paths: store::DatabasePaths, state: &SnmpMonitoringState) -> 
     }
     *task_slot = Some(tokio::spawn(async move {
         loop {
-            let (printers, errors) = poll_cycle(paths.clone(), snapshot.clone()).await;
+            let (printers, errors) = poll_cycle(paths.clone(), snapshot.clone(), readings.clone()).await;
             let mut current = snapshot.write().await;
             current.printer_count = printers.len();
             current.printers = printers;
