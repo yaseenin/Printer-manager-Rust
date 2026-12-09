@@ -47,7 +47,7 @@ function csvDownload(filename:string, rows:string[][]) {
 }
 function BarChart({data}:{data:{date:string;clicks:number}[]}) {
   const max=Math.max(1,...data.map(x=>x.clicks));
-  return <div className="bar-chart">{data.map(item=><div className="bar-column" key={item.date} title={item.date+": "+item.clicks.toLocaleString()}><strong>{item.clicks?item.clicks.toLocaleString():""}</strong><div className="bar-track"><i style={{height:(item.clicks/max*100)+"%"}}/></div><small>{item.date.slice(5)}</small></div>)}</div>;
+  return <div className="bar-chart">{[...data].reverse().map(item=><div className="bar-column" key={item.date} title={item.date+": "+item.clicks.toLocaleString()}><strong>{item.clicks?item.clicks.toLocaleString():""}</strong><div className="bar-track"><i style={{height:(item.clicks/max*100)+"%"}}/></div><small>{item.date.slice(5)}</small></div>)}</div>;
 }
 function ReportLineChart({data}:{data:{month:string;prints:number}[]}) {
  const max=Math.max(1,...data.map(item=>item.prints));
