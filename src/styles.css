@@ -978,3 +978,33 @@ tr:hover td { background: var(--accent-wash); }
 :root[data-theme="light"] .printer-detail-modal > .detail-row:nth-of-type(4) strong {
   color: var(--accent-strong);
 }
+
+
+/* Consumables: keep the inventory overview compact until a printer is opened. */
+.consumable-machine-card { padding: 0; overflow: hidden; }
+.consumable-machine-card > .consumable-machine-heading {
+  min-height: 66px;
+  margin: 0;
+  padding: 13px 16px;
+  border: 0;
+  cursor: pointer;
+  list-style: none;
+}
+.consumable-machine-card > .consumable-machine-heading::-webkit-details-marker { display: none; }
+.consumable-machine-card > .consumable-machine-heading::after {
+  content: "+";
+  flex: 0 0 auto;
+  color: var(--muted);
+  font-size: 19px;
+  font-weight: 400;
+}
+.consumable-machine-card[open] > .consumable-machine-heading {
+  border-bottom: 1px solid var(--border);
+}
+.consumable-machine-card[open] > .consumable-machine-heading::after { content: "−"; }
+.consumable-machine-card > .consumable-part-grid { padding: 13px; }
+.consumable-machine-card > .consumable-machine-heading:hover { background: var(--accent-wash); }
+.consumable-machine-card > .consumable-machine-heading:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
