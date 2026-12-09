@@ -75,6 +75,48 @@ fn open_existing_database(path: &Path) -> Result<Connection, String> {
     Ok(conn)
 }
 
+/// Ensure the counter-history queries can seek by printer and timestamp instead of
+/// repeatedly scanning the entire growing machine_counters table.
+pub fn ensure_counter_query_index(paths: &DatabasePaths) -> Result<(), String> {
+    let conn = open_existing_database(&paths.primary)?;
+    let table_exists: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='machine_counters')",
+        [],
+        |row| row.get(0),
+    ).map_err(|error| error.to_string())?;
+    if !table_exists {
+        return Err("Required table 'machine_counters' is missing; performance index was not created.".into());
+    }
+
+    let mut list_stmt = conn.prepare("PRAGMA index_list('machine_counters')")
+        .map_err(|error| error.to_string())?;
+    let indexes = list_stmt.query_map([], |row| row.get::<_, String>(1))
+        .map_err(|error| error.to_string())?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|error| error.to_string())?;
+    drop(list_stmt);
+
+    for name in indexes {
+        let quoted_name = name.replace('"', "\"\"");
+        let sql = format!("PRAGMA index_info(\"{}\")", quoted_name);
+        let mut info_stmt = conn.prepare(&sql).map_err(|error| error.to_string())?;
+        let columns = info_stmt.query_map([], |row| row.get::<_, Option<String>>(2))
+            .map_err(|error| error.to_string())?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|error| error.to_string())?;
+        if columns.get(0).and_then(|value| value.as_deref()) == Some("machine_id")
+            && columns.get(1).and_then(|value| value.as_deref()) == Some("timestamp") {
+            return Ok(());
+        }
+    }
+
+    conn.execute_batch(
+        "CREATE INDEX IF NOT EXISTS idx_machine_counters_machine_timestamp
+         ON machine_counters(machine_id, timestamp);"
+    ).map_err(|error| format!("Could not create counter-history performance index: {error}"))?;
+    Ok(())
+}
+
 fn has_column(conn: &Connection, table: &str, column: &str) -> Result<bool, String> {
     let mut stmt = conn.prepare(&format!("PRAGMA table_info(\"{}\")", table.replace('"', "\"\"")))
         .map_err(|error| error.to_string())?;
