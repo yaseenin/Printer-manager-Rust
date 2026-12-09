@@ -490,6 +490,15 @@ pub fn run() {
                 database_paths.consumables.display(),
                 database_paths.consumables_exists()
             );
+            let index_paths = database_paths.clone();
+            match tauri::async_runtime::block_on(tauri::async_runtime::spawn_blocking(move || {
+                store::ensure_counter_query_index(&index_paths)
+            })) {
+                Ok(Ok(())) => tracing::info!("Counter-history performance index is ready"),
+                Ok(Err(error)) => tracing::warn!("Counter-history performance index could not be ensured: {error}"),
+                Err(error) => tracing::warn!("Counter-history index worker failed: {error}"),
+            }
+
             app.manage(database_paths.clone());
             database_backup::start_daily_backup(database_paths.clone(), app_data_dir.join("backups"));
 
