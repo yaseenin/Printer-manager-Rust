@@ -90,11 +90,14 @@ pub struct SnmpMonitoringState {
     task: Mutex<Option<JoinHandle<()>>>,
     pub snapshot: Arc<RwLock<SnmpMonitoringSnapshot>>,
     interval_seconds: Arc<AtomicU64>,
+    toner_interval_seconds: Arc<AtomicU64>,
+    tray_interval_seconds: Arc<AtomicU64>,
+    error_interval_seconds: Arc<AtomicU64>,
 }
 
 impl Default for SnmpMonitoringState {
     fn default() -> Self {
-        Self { task: Mutex::new(None), snapshot: Arc::new(RwLock::new(SnmpMonitoringSnapshot::default())), interval_seconds: Arc::new(AtomicU64::new(POLL_INTERVAL_SECONDS)) }
+        Self { task: Mutex::new(None), snapshot: Arc::new(RwLock::new(SnmpMonitoringSnapshot::default())), interval_seconds: Arc::new(AtomicU64::new(POLL_INTERVAL_SECONDS)), toner_interval_seconds: Arc::new(AtomicU64::new(POLL_INTERVAL_SECONDS)), tray_interval_seconds: Arc::new(AtomicU64::new(POLL_INTERVAL_SECONDS)), error_interval_seconds: Arc::new(AtomicU64::new(POLL_INTERVAL_SECONDS)) }
     }
 }
 
@@ -152,6 +155,10 @@ async fn poll_cycle(
     paths: store::DatabasePaths,
     snapshot: Arc<RwLock<SnmpMonitoringSnapshot>>,
     readings: SharedPrinterReadings,
+    read_counter: bool,
+    read_toner: bool,
+    read_trays: bool,
+    read_errors: bool,
 ) -> (Vec<PrinterSnmpSnapshot>, Vec<String>) {
     let targets = match tauri::async_runtime::spawn_blocking({
         let paths = paths.clone();
@@ -226,95 +233,128 @@ async fn poll_cycle(
     }
 
     // PHASE 2 - Read and publish each online printer's counter immediately.
-    let mut counter_workers = JoinSet::new();
-    for target in online_targets.iter().cloned() {
-        let semaphore = semaphore.clone();
-        counter_workers.spawn(async move {
-            let permit = semaphore.acquire_owned().await.map_err(|error| error.to_string())?;
-            let _permit = permit;
-            let ip = target.ip.clone();
-            let counter = tauri::async_runtime::spawn_blocking(move || {
-                snmp::probe_and_read_counter(&ip)
-            }).await.map_err(|error| error.to_string())?;
-            Ok::<_, String>((target, counter))
-        });
-    }
-
     let mut counters = std::collections::HashMap::<i64, Option<u64>>::new();
-    while let Some(result) = counter_workers.join_next().await {
-        match result {
-            Ok(Ok((target, counter))) => {
-                readings.publish_counter(target.id, counter);
-                counters.insert(target.id, counter);
-                if let Some(value) = counter {
-                    publish_counter(&snapshot, &target, value).await;
-                    let paths = paths.clone();
-                    let machine_id = target.id;
-                    if let Err(error) = tauri::async_runtime::spawn_blocking(move || {
-                        store::insert_counter(&paths, machine_id, value)
-                    }).await.map_err(|error| error.to_string()).and_then(|result| result) {
-                        errors.push(format!("{}: counter database write failed: {}", target.name, error));
+    if read_counter {
+    
+        let mut counter_workers = JoinSet::new();
+        for target in online_targets.iter().cloned() {
+            let semaphore = semaphore.clone();
+            counter_workers.spawn(async move {
+                let permit = semaphore.acquire_owned().await.map_err(|error| error.to_string())?;
+                let _permit = permit;
+                let ip = target.ip.clone();
+                let counter = tauri::async_runtime::spawn_blocking(move || {
+                    snmp::probe_and_read_counter(&ip)
+                }).await.map_err(|error| error.to_string())?;
+                Ok::<_, String>((target, counter))
+            });
+        }
+    
+        while let Some(result) = counter_workers.join_next().await {
+            match result {
+                Ok(Ok((target, counter))) => {
+                    readings.publish_counter(target.id, counter);
+                    counters.insert(target.id, counter);
+                    if let Some(value) = counter {
+                        publish_counter(&snapshot, &target, value).await;
+                        let paths = paths.clone();
+                        let machine_id = target.id;
+                        if let Err(error) = tauri::async_runtime::spawn_blocking(move || {
+                            store::insert_counter(&paths, machine_id, value)
+                        }).await.map_err(|error| error.to_string()).and_then(|result| result) {
+                            errors.push(format!("{}: counter database write failed: {}", target.name, error));
+                        }
                     }
                 }
+                Ok(Err(error)) => errors.push(format!("Counter worker failed: {error}")),
+                Err(error) => errors.push(format!("Counter task failed: {error}")),
             }
-            Ok(Err(error)) => errors.push(format!("Counter worker failed: {error}")),
-            Err(error) => errors.push(format!("Counter task failed: {error}")),
         }
     }
 
     // PHASE 3 - Read and save serial numbers independently from other printer details.
-    let mut serial_workers = JoinSet::new();
-    for target in online_targets.iter().cloned() {
-        let semaphore = semaphore.clone();
-        serial_workers.spawn(async move {
-            let permit = semaphore.acquire_owned().await.map_err(|error| error.to_string())?;
-            let _permit = permit;
-            let ip = target.ip.clone();
-            let serial = tauri::async_runtime::spawn_blocking(move || {
-                snmp::probe_serial_number(&ip)
-            }).await.map_err(|error| error.to_string())?;
-            Ok::<_, String>((target, serial))
-        });
-    }
-
     let mut serials = std::collections::HashMap::<i64, Option<String>>::new();
-    while let Some(result) = serial_workers.join_next().await {
-        match result {
-            Ok(Ok((target, Ok(serial)))) => {
-                if let Some(value) = serial.as_deref() {
-                    let paths = paths.clone();
-                    let ip = target.ip.clone();
-                    let machine_id = target.id;
-                    let value = value.to_string();
-                    if let Err(error) = tauri::async_runtime::spawn_blocking(move || {
-                        store::save_detected_serial(&paths, machine_id, &ip, &value)
-                    }).await.map_err(|error| error.to_string()).and_then(|result| result) {
-                        errors.push(format!("{}: {}", target.name, error));
+    if read_counter {
+    
+        let mut serial_workers = JoinSet::new();
+        for target in online_targets.iter().cloned() {
+            let semaphore = semaphore.clone();
+            serial_workers.spawn(async move {
+                let permit = semaphore.acquire_owned().await.map_err(|error| error.to_string())?;
+                let _permit = permit;
+                let ip = target.ip.clone();
+                let serial = tauri::async_runtime::spawn_blocking(move || {
+                    snmp::probe_serial_number(&ip)
+                }).await.map_err(|error| error.to_string())?;
+                Ok::<_, String>((target, serial))
+            });
+        }
+    
+        while let Some(result) = serial_workers.join_next().await {
+            match result {
+                Ok(Ok((target, Ok(serial)))) => {
+                    if let Some(value) = serial.as_deref() {
+                        let paths = paths.clone();
+                        let ip = target.ip.clone();
+                        let machine_id = target.id;
+                        let value = value.to_string();
+                        if let Err(error) = tauri::async_runtime::spawn_blocking(move || {
+                            store::save_detected_serial(&paths, machine_id, &ip, &value)
+                        }).await.map_err(|error| error.to_string()).and_then(|result| result) {
+                            errors.push(format!("{}: {}", target.name, error));
+                        }
                     }
+                    serials.insert(target.id, serial);
                 }
-                serials.insert(target.id, serial);
+                Ok(Ok((target, Err(error)))) => {
+                    errors.push(format!("{}: serial read failed: {}", target.name, error));
+                    serials.insert(target.id, None);
+                }
+                Ok(Err(error)) => errors.push(format!("Serial worker failed: {error}")),
+                Err(error) => errors.push(format!("Serial task failed: {error}")),
             }
-            Ok(Ok((target, Err(error)))) => {
-                errors.push(format!("{}: serial read failed: {}", target.name, error));
-                serials.insert(target.id, None);
-            }
-            Ok(Err(error)) => errors.push(format!("Serial worker failed: {error}")),
-            Err(error) => errors.push(format!("Serial task failed: {error}")),
+        }
+    } else {
+        for target in &online_targets {
+            let serial = snapshot.read().await.printers.iter()
+                .find(|item| item.machine_id == target.id)
+                .and_then(|item| item.info.as_ref())
+                .and_then(|info| info.serial_number.clone());
+            serials.insert(target.id, serial);
         }
     }
 
-    // PHASE 3.5 - Read toner, trays and printer alerts after counter and serial collection.
+    // PHASE 3.5 - Refresh each detail category only when its own interval is due.
     let mut detail_workers = JoinSet::new();
     for target in online_targets {
         let semaphore = semaphore.clone();
         let counter = counters.get(&target.id).copied().flatten();
         let serial = serials.get(&target.id).cloned().flatten();
+        let previous_info = snapshot.read().await.printers.iter()
+            .find(|item| item.machine_id == target.id)
+            .and_then(|item| item.info.clone());
         detail_workers.spawn(async move {
             let permit = semaphore.acquire_owned().await.map_err(|error| error.to_string())?;
             let _permit = permit;
             let ip = target.ip.clone();
             let info = tauri::async_runtime::spawn_blocking(move || {
-                snmp::probe_printer_details_with_serial(&ip, counter, serial)
+                let mut info = previous_info.unwrap_or_else(|| snmp::PrinterSnmpInfo {
+                    ip: ip.clone(), snmp_reachable: true, total_impressions: None,
+                    serial_number: None, toner: std::collections::BTreeMap::new(),
+                    trays: std::collections::BTreeMap::new(), alerts: Vec::new(), errors: Vec::new(),
+                });
+                info.ip = ip.clone();
+                info.snmp_reachable = true;
+                if let Some(value) = counter { info.total_impressions = Some(value); }
+                if let Some(value) = serial { info.serial_number = Some(value); }
+                if read_toner { info.toner = snmp::probe_toner(&ip)?; }
+                if read_trays { info.trays = snmp::probe_trays(&ip)?; }
+                if read_errors {
+                    let (alerts, errors) = snmp::probe_errors(&ip)?;
+                    info.alerts = alerts;
+                    info.errors = errors;
+                }
+                Ok::<_, String>(info)
             }).await.map_err(|error| error.to_string())?;
             Ok::<_, String>((target, info))
         });
@@ -324,11 +364,8 @@ async fn poll_cycle(
         match result {
             Ok(Ok((target, Ok(info)))) => {
                 let printer = PrinterSnmpSnapshot {
-                    machine_id: target.id,
-                    name: target.name,
-                    info: Some(info),
-                    error: None,
-                    last_checked_at: Local::now().format("%Y-%m-%d %H:%M:%S").to_string(),
+                    machine_id: target.id, name: target.name, info: Some(info),
+                    error: None, last_checked_at: Local::now().format("%Y-%m-%d %H:%M:%S").to_string(),
                 };
                 publish_printer(&snapshot, printer.clone()).await;
                 printers.push(printer);
@@ -338,11 +375,8 @@ async fn poll_cycle(
                     .find(|item| item.machine_id == target.id)
                     .and_then(|item| item.info.clone());
                 let printer = PrinterSnmpSnapshot {
-                    machine_id: target.id,
-                    name: target.name,
-                    info: previous_info,
-                    error: Some(error),
-                    last_checked_at: Local::now().format("%Y-%m-%d %H:%M:%S").to_string(),
+                    machine_id: target.id, name: target.name, info: previous_info,
+                    error: Some(error), last_checked_at: Local::now().format("%Y-%m-%d %H:%M:%S").to_string(),
                 };
                 publish_printer(&snapshot, printer.clone()).await;
                 printers.push(printer);
