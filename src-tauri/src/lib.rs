@@ -84,13 +84,14 @@ async fn set_monitoring_paused(
     databases: tauri::State<'_, store::DatabasePaths>,
     snmp_state: tauri::State<'_, snmp_monitoring::SnmpMonitoringState>,
     analytics_state: tauri::State<'_, analytics_recorder::AnalyticsRecorderState>,
+    readings: tauri::State<'_, snmp_monitoring::SharedPrinterReadings>,
 ) -> Result<(), String> {
     if paused {
         snmp_monitoring::stop(snmp_state.inner()).await?;
         analytics_recorder::stop(analytics_state.inner()).await?;
     } else {
-        snmp_monitoring::start(databases.inner().clone(), snmp_state.inner()).await?;
-        analytics_recorder::start(databases.inner().clone(), analytics_state.inner()).await?;
+        snmp_monitoring::start(databases.inner().clone(), snmp_state.inner(), readings.inner().clone()).await?;
+        analytics_recorder::start(databases.inner().clone(), analytics_state.inner(), readings.inner().clone()).await?;
     }
     Ok(())
 }
@@ -469,6 +470,7 @@ pub fn run() {
     tauri::Builder::default()
         .manage(monitoring::MonitoringState::default())
         .manage(snmp_monitoring::SnmpMonitoringState::default())
+        .manage(snmp_monitoring::SharedPrinterReadings::default())
         .manage(analytics_recorder::AnalyticsRecorderState::default())
         .setup(|app| {
             let log_dir = app.path().app_log_dir()?;
@@ -511,13 +513,14 @@ pub fn run() {
             database_backup::start_daily_backup(database_paths.clone(), app_data_dir.join("backups"));
 
             let snmp_state = app.state::<snmp_monitoring::SnmpMonitoringState>();
-            tauri::async_runtime::block_on(snmp_monitoring::start(database_paths.clone(), snmp_state.inner()))
+            let shared_readings = app.state::<snmp_monitoring::SharedPrinterReadings>();
+            tauri::async_runtime::block_on(snmp_monitoring::start(database_paths.clone(), snmp_state.inner(), shared_readings.inner().clone()))
                 .map_err(std::io::Error::other)?;
 
             let analytics_state = app.state::<analytics_recorder::AnalyticsRecorderState>();
             let analytics_started_at = analytics_state.initialize_started_at(&app_data_dir, &database_paths.primary)
                 .map_err(std::io::Error::other)?;
-            tauri::async_runtime::block_on(analytics_recorder::start(database_paths.clone(), analytics_state.inner()))
+            tauri::async_runtime::block_on(analytics_recorder::start(database_paths.clone(), analytics_state.inner(), shared_readings.inner().clone()))
                 .map_err(std::io::Error::other)?;
 
             let api_server = tauri::async_runtime::block_on(api::start(database_paths, analytics_started_at))
@@ -592,12 +595,13 @@ pub fn run() {
                     "restart_analytics" => {
                         let state = app.state::<analytics_recorder::AnalyticsRecorderState>();
                         let paths = app.state::<store::DatabasePaths>().inner().clone();
+                        let readings = app.state::<snmp_monitoring::SharedPrinterReadings>().inner().clone();
                         tauri::async_runtime::block_on(async {
                             if let Err(error) = analytics_recorder::stop(state.inner()).await {
                                 tracing::error!("Could not stop analytics recorder: {error}");
                                 return;
                             }
-                            if let Err(error) = analytics_recorder::start(paths, state.inner()).await {
+                            if let Err(error) = analytics_recorder::start(paths, state.inner(), readings).await {
                                 tracing::error!("Could not restart analytics recorder: {error}");
                             } else {
                                 tracing::info!("Analytics recorder restarted from system tray");
