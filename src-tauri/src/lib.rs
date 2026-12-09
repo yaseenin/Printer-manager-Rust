@@ -680,7 +680,8 @@ pub fn run() {
             monitoring::stop_monitoring,
             monitoring::get_monitoring_status,
             snmp_monitoring::get_snmp_monitoring_status,
-            snmp_monitoring::set_snmp_poll_interval
+            snmp_monitoring::set_snmp_poll_interval,
+            snmp_monitoring::set_snmp_refresh_intervals
         ])
         .build(tauri::generate_context!())
         .expect("failed to build Printer Manager")
