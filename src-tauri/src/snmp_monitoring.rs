@@ -352,6 +352,9 @@ pub async fn start(paths: store::DatabasePaths, state: &SnmpMonitoringState, rea
     readings.clear();
     let snapshot = state.snapshot.clone();
     let interval_seconds = state.interval_seconds.clone();
+    let toner_interval_seconds = state.toner_interval_seconds.clone();
+    let tray_interval_seconds = state.tray_interval_seconds.clone();
+    let error_interval_seconds = state.error_interval_seconds.clone();
     {
         let mut current = snapshot.write().await;
         current.running = true;
@@ -359,20 +362,38 @@ pub async fn start(paths: store::DatabasePaths, state: &SnmpMonitoringState, rea
         current.last_error = None;
     }
     *task_slot = Some(tokio::spawn(async move {
+        let mut last_counter = Instant::now() - Duration::from_secs(interval_seconds.load(Ordering::Relaxed));
+        let mut last_toner = Instant::now() - Duration::from_secs(toner_interval_seconds.load(Ordering::Relaxed));
+        let mut last_trays = Instant::now() - Duration::from_secs(tray_interval_seconds.load(Ordering::Relaxed));
+        let mut last_errors = Instant::now() - Duration::from_secs(error_interval_seconds.load(Ordering::Relaxed));
         loop {
-            let (printers, errors) = poll_cycle(paths.clone(), snapshot.clone(), readings.clone()).await;
-            let mut current = snapshot.write().await;
-            current.printer_count = printers.len();
-            current.printers = printers;
-            current.last_cycle_at = Some(Local::now().format("%Y-%m-%d %H:%M:%S").to_string());
-            current.updated_at = Some(Local::now().format("%Y-%m-%d %H:%M:%S%.3f").to_string());
-            current.last_error = if errors.is_empty() { None } else { Some(errors.join("; ")) };
-            let completed_snapshot = current.clone();
-            drop(current);
-            if let Err(error) = app.emit("snmp-cycle-complete", completed_snapshot) {
-                tracing::warn!("Could not publish completed SNMP cycle to the frontend: {error}");
+            let now = Instant::now();
+            let counter_due = now.duration_since(last_counter) >= Duration::from_secs(interval_seconds.load(Ordering::Relaxed));
+            let toner_due = now.duration_since(last_toner) >= Duration::from_secs(toner_interval_seconds.load(Ordering::Relaxed));
+            let trays_due = now.duration_since(last_trays) >= Duration::from_secs(tray_interval_seconds.load(Ordering::Relaxed));
+            let errors_due = now.duration_since(last_errors) >= Duration::from_secs(error_interval_seconds.load(Ordering::Relaxed));
+            if counter_due || toner_due || trays_due || errors_due {
+                let (printers, errors) = poll_cycle(
+                    paths.clone(), snapshot.clone(), readings.clone(),
+                    counter_due, toner_due, trays_due, errors_due,
+                ).await;
+                if counter_due { last_counter = now; }
+                if toner_due { last_toner = now; }
+                if trays_due { last_trays = now; }
+                if errors_due { last_errors = now; }
+                let mut current = snapshot.write().await;
+                current.printer_count = printers.len();
+                current.printers = printers;
+                current.last_cycle_at = Some(Local::now().format("%Y-%m-%d %H:%M:%S").to_string());
+                current.updated_at = Some(Local::now().format("%Y-%m-%d %H:%M:%S%.3f").to_string());
+                current.last_error = if errors.is_empty() { None } else { Some(errors.join("; ")) };
+                let completed_snapshot = current.clone();
+                drop(current);
+                if let Err(error) = app.emit("snmp-cycle-complete", completed_snapshot) {
+                    tracing::warn!("Could not publish completed SNMP cycle to the frontend: {error}");
+                }
             }
-            tokio::time::sleep(Duration::from_secs(interval_seconds.load(Ordering::Relaxed))).await;
+            tokio::time::sleep(Duration::from_millis(250)).await;
         }
     }));
     Ok(())
@@ -395,6 +416,28 @@ pub async fn set_snmp_poll_interval(seconds: u64, state: tauri::State<'_, SnmpMo
     }
     state.interval_seconds.store(seconds, Ordering::Relaxed);
     state.snapshot.write().await.interval_seconds = seconds;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn set_snmp_refresh_intervals(
+    counter_seconds: u64,
+    toner_seconds: u64,
+    tray_seconds: u64,
+    error_seconds: u64,
+    state: tauri::State<'_, SnmpMonitoringState>,
+) -> Result<(), String> {
+    let allowed = [5, 15, 30, 60, 120, 300, 600, 900];
+    for seconds in [counter_seconds, toner_seconds, tray_seconds, error_seconds] {
+        if !allowed.contains(&seconds) {
+            return Err("Refresh intervals must be 5, 15, 30, 60, 120, 300, 600 or 900 seconds".to_string());
+        }
+    }
+    state.interval_seconds.store(counter_seconds, Ordering::Relaxed);
+    state.toner_interval_seconds.store(toner_seconds, Ordering::Relaxed);
+    state.tray_interval_seconds.store(tray_seconds, Ordering::Relaxed);
+    state.error_interval_seconds.store(error_seconds, Ordering::Relaxed);
+    state.snapshot.write().await.interval_seconds = counter_seconds;
     Ok(())
 }
 
