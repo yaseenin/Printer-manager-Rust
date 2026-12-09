@@ -25,7 +25,7 @@ struct ConsumableNoteRequest { machine_id: i64, code: String, note: String }
 struct ConsumableResetRequest { machine_id: i64, code: String, new_counter: i64, note: String }
 
 async fn consumables_list(State(paths): State<Arc<DatabasePaths>>) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    let result = tokio::task::spawn_blocking(move || crate::consumables::list(&paths.consumables)).await
+    let result = tokio::task::spawn_blocking(move || crate::consumables::list(&paths.consumables, &paths.primary)).await
         .map_err(|error| db_error(format!("Consumables worker failed: {error}")))?;
     result.map(Json).map_err(db_error)
 }
