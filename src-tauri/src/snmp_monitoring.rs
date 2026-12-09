@@ -1,6 +1,7 @@
 use crate::{snmp, store};
 use chrono::Local;
 use serde::Serialize;
+use tauri::Emitter;
 use std::{collections::HashMap, sync::{Arc, RwLock as StdRwLock, atomic::{AtomicU64, Ordering}}, time::{Duration, Instant}};
 use tokio::sync::{Mutex, RwLock, Semaphore};
 use tokio::task::{JoinHandle, JoinSet};
@@ -345,7 +346,7 @@ async fn poll_cycle(
 
     (printers, errors)
 }
-pub async fn start(paths: store::DatabasePaths, state: &SnmpMonitoringState, readings: SharedPrinterReadings) -> Result<(), String> {
+pub async fn start(paths: store::DatabasePaths, state: &SnmpMonitoringState, readings: SharedPrinterReadings, app: tauri::AppHandle) -> Result<(), String> {
     let mut task_slot = state.task.lock().await;
     if task_slot.as_ref().is_some_and(|task| !task.is_finished()) { return Ok(()); }
     readings.clear();
@@ -366,7 +367,11 @@ pub async fn start(paths: store::DatabasePaths, state: &SnmpMonitoringState, rea
             current.last_cycle_at = Some(Local::now().format("%Y-%m-%d %H:%M:%S").to_string());
             current.updated_at = Some(Local::now().format("%Y-%m-%d %H:%M:%S%.3f").to_string());
             current.last_error = if errors.is_empty() { None } else { Some(errors.join("; ")) };
+            let completed_snapshot = current.clone();
             drop(current);
+            if let Err(error) = app.emit("snmp-cycle-complete", completed_snapshot) {
+                tracing::warn!("Could not publish completed SNMP cycle to the frontend: {error}");
+            }
             tokio::time::sleep(Duration::from_secs(interval_seconds.load(Ordering::Relaxed))).await;
         }
     }));
