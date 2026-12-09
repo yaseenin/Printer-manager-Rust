@@ -1008,3 +1008,193 @@ tr:hover td { background: var(--accent-wash); }
   outline: 2px solid var(--accent);
   outline-offset: -2px;
 }
+
+
+/* Windows 11 / Fluent-inspired color system.
+   Color-only theme layer: existing layout, controls, and application behavior remain unchanged. */
+:root {
+  color-scheme: dark;
+  --app-bg: #202020;
+  --sidebar-bg: #202020;
+  --surface: #2b2b2b;
+  --surface-raised: #333333;
+  --surface-soft: #252525;
+  --border: #3d3d3d;
+  --border-strong: #555555;
+  --text: #f5f5f5;
+  --muted: #b3b3b3;
+  --muted-strong: #d1d1d1;
+  --accent: #479ef5;
+  --accent-strong: #60b0ff;
+  --accent-wash: rgba(71,158,245,.16);
+  --success: #6ccB8a;
+  --warning: #f2c15d;
+  --danger: #f28b82;
+  color: var(--text);
+  background: var(--app-bg);
+}
+:root[data-theme="light"] {
+  color-scheme: light;
+  --app-bg: #f3f3f3;
+  --sidebar-bg: #f3f3f3;
+  --surface: #ffffff;
+  --surface-raised: #fafafa;
+  --surface-soft: #f7f7f7;
+  --border: #e5e5e5;
+  --border-strong: #c8c8c8;
+  --text: #242424;
+  --muted: #616161;
+  --muted-strong: #424242;
+  --accent: #0f6cbd;
+  --accent-strong: #115ea3;
+  --accent-wash: rgba(15,108,189,.10);
+  --success: #107c41;
+  --warning: #835b00;
+  --danger: #c42b1c;
+  color: var(--text);
+  background: var(--app-bg);
+}
+html, body, #root { background: var(--app-bg); color: var(--text); }
+body, .app-shell, .main-content { background: var(--app-bg); color: var(--text); }
+.sidebar { background: var(--sidebar-bg); border-color: var(--border); }
+.brand-mark { background: var(--accent); color: #ffffff; }
+.brand-title, h1, .toolbar-title h2, .panel h2, .section-placeholder h2,
+.summary-heading h3, .empty-fleet h3 { color: var(--text); }
+.brand-subtitle, .nav-label, .eyebrow, .sidebar-footer,
+.summary-period, .muted-text, .muted-line, .table-footer,
+.sort-control, .filter-form label, .analytics-custom-range label,
+.analytics-machine-filter { color: var(--muted); }
+.nav-item { color: var(--muted-strong); }
+.nav-item:hover { background: var(--accent-wash); color: var(--text); }
+.nav-item.active { background: var(--accent-wash); color: var(--text); }
+.nav-item.active .nav-indicator { background: var(--accent); box-shadow: none; }
+.sidebar-footer { border-color: var(--border); }
+.panel, .kpi-card, .summary-card, .printer-card, .consumable-machine-card,
+.consumable-part-card, .report-visual-panel, .report-summary-grid>div,
+.printer-history-panel, .printer-edit-form, .printer-detail-modal {
+  background: var(--surface);
+  border-color: var(--border);
+  color: var(--text);
+  box-shadow: none;
+}
+.kpi-card span, .kpi-card small, .summary-period,
+.printer-identity p, .printer-details, .detail-row span,
+.detail-section h4, .consumable-machine-heading small,
+.consumable-part-title small, .consumable-part-metrics span { color: var(--muted); }
+.kpi-card strong, .printer-identity h3, .detail-row strong,
+.consumable-machine-heading h3, .consumable-part-title h4,
+.consumable-part-metrics strong, .report-summary-grid strong,
+.report-printer-bar>span, .report-printer-bar>strong { color: var(--text); }
+.connection-status, .filter-group, .range-tabs,
+.sort-control select, select, input, textarea,
+.printer-search input, .printer-edit-form input,
+.add-printer-form input, .add-printer-form select,
+.filter-form input, .filter-form select,
+.analytics-custom-range input, .analytics-machine-filter select {
+  background: var(--surface-raised);
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+input::placeholder, textarea::placeholder { color: var(--muted); }
+button:focus-visible, select:focus-visible, input:focus-visible,
+textarea:focus-visible, .clickable-printer-card:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.primary-button {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #ffffff;
+}
+.primary-button:hover {
+  background: var(--accent-strong);
+  border-color: var(--accent-strong);
+}
+.secondary-button, .refresh-button, .table-action,
+.report-view-tabs button, .consumable-layout-toggle button,
+.range-tabs button {
+  background: var(--surface-raised);
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+.secondary-button:hover, .refresh-button:hover, .table-action:hover,
+.report-view-tabs button:hover, .consumable-layout-toggle button:hover,
+.range-tabs button:hover {
+  background: var(--accent-wash);
+  border-color: var(--accent);
+  color: var(--text);
+}
+.filter-button.selected, .range-tabs button.selected,
+.report-view-tabs button.selected, .consumable-layout-toggle button.selected {
+  background: var(--accent-wash);
+  border-color: var(--accent);
+  color: var(--text);
+  box-shadow: none;
+}
+.filter-button { color: var(--muted); }
+.printer-card-header, .printer-detail-modal > .panel-heading,
+.printer-detail-modal .modal-actions { border-color: var(--border); }
+.printer-icon, .detail-printer-icon, .toner-chip,
+.live-grid div, .live-machine-grid>div, .diagnostic-grid div,
+.analytics-insights>div, .consumable-part-metrics>div,
+.weekday-breakdown>div>div {
+  background: var(--surface-soft);
+  border-color: var(--border);
+  color: var(--text);
+}
+.printer-status.online { background: rgba(16,124,65,.2); color: #8bd5a7; }
+.printer-status.offline { background: rgba(196,43,28,.2); color: #ffaaa3; }
+.printer-status.checking { background: rgba(242,193,93,.2); color: #f2c15d; }
+:root[data-theme="light"] .printer-status.online { color: #107c41; }
+:root[data-theme="light"] .printer-status.offline { color: #c42b1c; }
+:root[data-theme="light"] .printer-status.checking { color: #835b00; }
+.toner-ok, .green-text, .diagnostic-status { color: var(--success); }
+.toner-low, .last-seen, .alert-line { color: var(--warning); }
+.toner-critical, .red-text, .error-text { color: var(--danger); }
+.bar-track i, .history-bar-column span, .analytics-slot-bars i,
+.weekday-breakdown>div>div i, .report-month-column i,
+.report-printer-bar>i>b { background: var(--accent); }
+.report-line-path { stroke: var(--accent); }
+.report-line-point { fill: var(--accent); }
+.heat-row i { background: var(--accent); }
+.table-wrap { border-color: var(--border); }
+th { background: var(--surface-soft); color: var(--muted); }
+td { color: var(--text); border-color: var(--border); }
+tr:hover td { background: var(--accent-wash); }
+.category-tag { background: var(--accent-wash); color: var(--accent-strong); }
+.modal-backdrop { background: rgba(0,0,0,.48); }
+.printer-detail-modal > .detail-row,
+.printer-detail-modal > .detail-section,
+.printer-detail-modal .printer-history-panel,
+.printer-detail-modal .printer-edit-form {
+  background: var(--surface-soft);
+  border-color: var(--border);
+  color: var(--text);
+}
+.alert-settings-popup, .alert-settings-menu summary {
+  background: var(--surface);
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+.paper-alert-banner, .sidebar-paper-alerts {
+  background: rgba(242,193,93,.13);
+  border-color: rgba(242,193,93,.4);
+  color: var(--warning);
+}
+.error-banner {
+  background: rgba(242,139,130,.12);
+  border-color: rgba(242,139,130,.38);
+  color: var(--danger);
+}
+.danger-button { color: var(--danger)!important; border-color: rgba(242,139,130,.5)!important; }
+:root[data-theme="light"] .paper-alert-banner,
+:root[data-theme="light"] .sidebar-paper-alerts {
+  background: #fff4ce;
+  border-color: #e6c66b;
+  color: #6b4d00;
+}
+:root[data-theme="light"] .error-banner {
+  background: #fde7e9;
+  border-color: #e7a3a8;
+  color: #a4262c;
+}
