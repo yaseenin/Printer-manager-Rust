@@ -1,4 +1,4 @@
-use crate::{ping, snmp, store};
+use crate::{ping, snmp, snmp_monitoring::{CachedPrinterReading, SharedPrinterReadings}, store};
 use chrono::{Local, NaiveDateTime};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use std::{fs, path::Path, sync::{Arc, RwLock}, time::Duration};
@@ -244,20 +244,33 @@ fn recover_baseline(conn: &Connection, machine_id: i64, now: NaiveDateTime) -> R
     Ok(None)
 }
 
-fn record_machine(conn: &Connection, machine: &store::ActivePrinter, slot: NaiveDateTime) -> Result<(), String> {
+fn record_machine(conn: &Connection, machine: &store::ActivePrinter, slot: NaiveDateTime, readings: &SharedPrinterReadings) -> Result<(), String> {
     if machine.ip.trim().is_empty() { return Ok(()); }
-    match ping::check_printer(&machine.ip) {
-        Ok(result) if result.online => {}
-        Ok(_) => return Ok(()),
-        Err(error) => {
-            tracing::debug!("Analytics ping failed for {} ({}): {}", machine.name, machine.ip, error);
+
+    let cached = readings.wait_for_fresh_reading(machine.id, Duration::from_secs(90), Duration::from_secs(10));
+    let counter = match cached {
+        Some(CachedPrinterReading { online: Some(false), .. }) => return Ok(()),
+        Some(CachedPrinterReading { online: Some(true), counter: Some(counter), counter_checked: true, .. }) => counter,
+        Some(CachedPrinterReading { online: Some(true), counter_checked: true, counter: None, .. }) => {
+            tracing::debug!("SNMP counter read already failed for {} ({}) in the shared monitoring cycle", machine.name, machine.ip);
             return Ok(());
         }
-    }
-
-    let Some(counter) = snmp::probe_and_read_counter(&machine.ip) else {
-        tracing::warn!("Analytics SNMP counter read failed for {} ({})", machine.name, machine.ip);
-        return Ok(());
+        _ => {
+            // Preserve the original independent check when no fresh shared result exists.
+            match ping::check_printer(&machine.ip) {
+                Ok(result) if result.online => {}
+                Ok(_) => return Ok(()),
+                Err(error) => {
+                    tracing::debug!("Analytics ping failed for {} ({}): {}", machine.name, machine.ip, error);
+                    return Ok(());
+                }
+            }
+            let Some(counter) = snmp::probe_and_read_counter(&machine.ip) else {
+                tracing::warn!("Analytics SNMP counter read failed for {} ({})", machine.name, machine.ip);
+                return Ok(());
+            };
+            counter
+        }
     };
     let current = i64::try_from(counter).map_err(|_| format!("Counter value exceeds SQLite integer range for machine {}", machine.id))?;
     let now = Local::now().naive_local();
@@ -283,7 +296,7 @@ fn record_machine(conn: &Connection, machine: &store::ActivePrinter, slot: Naive
     Ok(())
 }
 
-fn record_cycle(paths: &store::DatabasePaths) -> Result<(), String> {
+fn record_cycle(paths: &store::DatabasePaths, readings: &SharedPrinterReadings) -> Result<(), String> {
     let conn = open_database(&paths.primary)?;
     init_tables(&conn)?;
     validate_schema(&conn)?;
@@ -292,14 +305,14 @@ fn record_cycle(paths: &store::DatabasePaths) -> Result<(), String> {
     let slot = rounded_slot(now);
     for machine in &machines {
         std::thread::sleep(Duration::from_millis(500));
-        if let Err(error) = record_machine(&conn, machine, slot) {
+        if let Err(error) = record_machine(&conn, machine, slot, readings) {
             tracing::error!("Analytics recording failed for machine {} ({}): {}", machine.id, machine.name, error);
         }
     }
     Ok(())
 }
 
-pub async fn start(paths: store::DatabasePaths, state: &AnalyticsRecorderState) -> Result<(), String> {
+pub async fn start(paths: store::DatabasePaths, state: &AnalyticsRecorderState, readings: SharedPrinterReadings) -> Result<(), String> {
     let mut task = state.task.lock().await;
     if task.as_ref().is_some_and(|running| !running.is_finished()) { return Ok(()); }
     let paths = Arc::new(paths);
@@ -308,7 +321,8 @@ pub async fn start(paths: store::DatabasePaths, state: &AnalyticsRecorderState) 
         loop {
             ticker.tick().await;
             let paths = paths.clone();
-            match tokio::task::spawn_blocking(move || record_cycle(&paths)).await {
+            let readings = readings.clone();
+            match tokio::task::spawn_blocking(move || record_cycle(&paths, &readings)).await {
                 Ok(Ok(())) => {}
                 Ok(Err(error)) => tracing::error!("Analytics recorder cycle failed: {error}"),
                 Err(error) => tracing::error!("Analytics recorder worker failed: {error}"),
