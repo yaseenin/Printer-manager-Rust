@@ -1314,3 +1314,50 @@ tr:hover td { background: var(--accent-wash); }
 @media (max-width: 760px) {
   .consumable-machine-grid { grid-template-columns: minmax(0, 1fr); }
 }
+
+
+/* Overview: consolidate the page header and reduce KPI strip height. */
+.overview-topbar {
+  align-items: center;
+  padding-bottom: 12px;
+}
+.overview-topbar h1 {
+  margin-top: 2px;
+  font-size: 23px;
+}
+.overview-topbar .top-actions {
+  gap: 8px;
+}
+.overview-topbar .connection-status {
+  padding: 6px 9px;
+}
+.overview-kpi-grid {
+  gap: 10px;
+  margin-bottom: 14px;
+}
+.overview-kpi-grid .kpi-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 12px;
+  row-gap: 2px;
+  min-height: 76px;
+  padding: 10px 13px;
+}
+.overview-kpi-grid .kpi-card span {
+  grid-column: 1;
+  grid-row: 1;
+}
+.overview-kpi-grid .kpi-card strong {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  font-size: 23px;
+  line-height: 1;
+}
+.overview-kpi-grid .kpi-card small {
+  grid-column: 1;
+  grid-row: 2;
+}
+@media (max-width: 1050px) {
+  .overview-kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
