@@ -109,6 +109,8 @@ export default function App() {
  const [snmpState,setSnmpState]=useState<{running:boolean;interval_seconds:number;counter_updated?:boolean;printer_count:number;last_cycle_at?:string;updated_at?:string;last_error?:string;printers:SnmpItem[]}|null>(null);
  const [busy,setBusy]=useState(false); const [error,setError]=useState("");
  const [monitoringPaused,setMonitoringPaused]=useState(false); const [pauseBusy,setPauseBusy]=useState(false);
+ const [documentVisible,setDocumentVisible]=useState(()=>!document.hidden);
+ useEffect(()=>{const updateVisibility=()=>setDocumentVisible(!document.hidden);document.addEventListener("visibilitychange",updateVisibility);return()=>document.removeEventListener("visibilitychange",updateVisibility);},[]);
  const [range,setRange]=useState(7); const [snmpRefreshSeconds,setSnmpRefreshSeconds]=useState(([5,15,30,60,120,300,600,900].includes(Number(localStorage.getItem("pm.snmpRefreshSeconds"))) ? Number(localStorage.getItem("pm.snmpRefreshSeconds")) : 60));
  const [tonerRefreshSeconds,setTonerRefreshSeconds]=useState(([5,15,30,60,120,300,600,900].includes(Number(localStorage.getItem("pm.tonerRefreshSeconds"))) ? Number(localStorage.getItem("pm.tonerRefreshSeconds")) : 60));
  const [trayRefreshSeconds,setTrayRefreshSeconds]=useState(([5,15,30,60,120,300,600,900].includes(Number(localStorage.getItem("pm.trayRefreshSeconds"))) ? Number(localStorage.getItem("pm.trayRefreshSeconds")) : 60));
@@ -172,35 +174,41 @@ export default function App() {
  },[range,dashboardDays]);
  useEffect(()=>{if(!monitoringPaused)void refresh();},[refresh,monitoringPaused]);
  useEffect(()=>{let unlisten:(()=>void)|undefined;void listen("tray-refresh",()=>{void refresh();}).then(fn=>{unlisten=fn;});return()=>{unlisten?.();};},[refresh]);
- useEffect(()=>{if(monitoringPaused)return;let cancelled=false;const loadBackupData=async()=>{try{const [status,result]=await Promise.all([invoke<NonNullable<typeof backupStatus>>("get_database_backup_status"),invoke<{backups:{id:string;created_at:string;primary_bytes:number;consumables_bytes:number}[]}>("get_database_backups")]);if(!cancelled){setBackupStatus(status);setBackupSets(result.backups);setRestoreBackupId(current=>current||result.backups[0]?.id||"");}}catch(e){if(!cancelled)setError(String(e));}};void loadBackupData();const timer=window.setInterval(()=>void loadBackupData(),30000);return()=>{cancelled=true;window.clearInterval(timer);};},[monitoringPaused]);
+ useEffect(()=>{if(section!=="Settings"||monitoringPaused||!documentVisible)return;let cancelled=false;let loading=false;const loadBackupData=async()=>{if(loading)return;loading=true;try{const [status,result]=await Promise.all([invoke<NonNullable<typeof backupStatus>>("get_database_backup_status"),invoke<{backups:{id:string;created_at:string;primary_bytes:number;consumables_bytes:number}[]}>("get_database_backups")]);if(!cancelled){setBackupStatus(status);setBackupSets(result.backups);setRestoreBackupId(current=>current||result.backups[0]?.id||"");}}catch(e){if(!cancelled)setError(String(e));}finally{loading=false;}};void loadBackupData();const timer=window.setInterval(()=>void loadBackupData(),30000);return()=>{cancelled=true;window.clearInterval(timer);};},[section,monitoringPaused,documentVisible]);
  useEffect(()=>{
-  if(section!=="Analytics"||monitoringPaused)return;
+  if(section!=="Analytics"||monitoringPaused||!documentVisible)return;
   let cancelled=false;
+  let loading=false;
   const load=async()=>{
+   if(loading)return;
+   loading=true;
    setAnalyticsLoading(true);
    try{
     const result=await invoke<AnalyticsReport>("get_analytics_report",{startDate:analyticsAppliedFrom,endDate:analyticsAppliedTo,machineId:analyticsMachine==="all"?null:Number(analyticsMachine)});
     if(!cancelled)setAnalyticsReport(result);
    }catch(e){if(!cancelled)setError(String(e));}
-   finally{if(!cancelled)setAnalyticsLoading(false);}
+   finally{loading=false;if(!cancelled)setAnalyticsLoading(false);}
   };
   void load();
   const timer=window.setInterval(()=>void load(),60000);
   return()=>{cancelled=true;window.clearInterval(timer);};
- },[section,analyticsAppliedFrom,analyticsAppliedTo,analyticsMachine,monitoringPaused]);
+ },[section,analyticsAppliedFrom,analyticsAppliedTo,analyticsMachine,monitoringPaused,documentVisible]);
  useEffect(()=>{
-  if(section!=="Analytics"||monitoringPaused)return;
+  if(section!=="Analytics"||monitoringPaused||!documentVisible)return;
   let cancelled=false;
+  let loading=false;
   const loadLiveToday=async()=>{
+   if(loading)return;
+   loading=true;
    setLiveTodayLoading(true);
    try{const result=await invoke<LiveTodayDetail>("get_analytics_live_detail");if(!cancelled)setLiveTodayDetail(result);}
    catch(e){if(!cancelled)setError(String(e));}
-   finally{if(!cancelled)setLiveTodayLoading(false);}
+   finally{loading=false;if(!cancelled)setLiveTodayLoading(false);}
   };
   void loadLiveToday();
   const timer=window.setInterval(()=>void loadLiveToday(),30000);
   return()=>{cancelled=true;window.clearInterval(timer);};
- },[section,monitoringPaused]);
+ },[section,monitoringPaused,documentVisible]);
  useEffect(()=>{
   if(section!=="Reports"||monitoringPaused)return;
   try{
@@ -410,12 +418,13 @@ export default function App() {
  },[]);
  useEffect(()=>{
   localStorage.setItem("pm.machineRefreshMode",machineRefreshMode);
-  if(monitoringPaused||machineRefreshMode==="off")return;
+  if(section!=="Printers"||monitoringPaused||!documentVisible||machineRefreshMode==="off")return;
   const seconds=Number(machineRefreshMode);
   if(![30,60,120].includes(seconds))return;
-  const timer=window.setInterval(()=>{void refreshPrinterList().catch(()=>{});},seconds*1000);
+  let loading=false;
+  const timer=window.setInterval(()=>{if(loading)return;loading=true;void refreshPrinterList().catch(()=>{}).finally(()=>{loading=false;});},seconds*1000);
   return()=>window.clearInterval(timer);
- },[machineRefreshMode,refreshPrinterList,monitoringPaused]);
+ },[section,machineRefreshMode,refreshPrinterList,monitoringPaused,documentVisible]);
  useEffect(()=>{
   if(!selectedPrinter)return;
   let active=true;
