@@ -3,7 +3,7 @@ use chrono::Local;
 use serde::Serialize;
 use tauri::Emitter;
 use std::{collections::HashMap, sync::{Arc, RwLock as StdRwLock, atomic::{AtomicU64, Ordering}}, time::{Duration, Instant}};
-use tokio::sync::{Mutex, RwLock, Semaphore};
+use tokio::sync::{watch, Mutex, RwLock, Semaphore};
 use tokio::task::{JoinHandle, JoinSet};
 use tokio::time::timeout;
 
@@ -94,11 +94,13 @@ pub struct SnmpMonitoringState {
     toner_interval_seconds: Arc<AtomicU64>,
     tray_interval_seconds: Arc<AtomicU64>,
     error_interval_seconds: Arc<AtomicU64>,
+    interval_changed: watch::Sender<()>,
 }
 
 impl Default for SnmpMonitoringState {
     fn default() -> Self {
-        Self { task: Mutex::new(None), snapshot: Arc::new(RwLock::new(SnmpMonitoringSnapshot::default())), interval_seconds: Arc::new(AtomicU64::new(POLL_INTERVAL_SECONDS)), toner_interval_seconds: Arc::new(AtomicU64::new(POLL_INTERVAL_SECONDS)), tray_interval_seconds: Arc::new(AtomicU64::new(POLL_INTERVAL_SECONDS)), error_interval_seconds: Arc::new(AtomicU64::new(POLL_INTERVAL_SECONDS)) }
+        let (interval_changed, _) = watch::channel(());
+        Self { task: Mutex::new(None), snapshot: Arc::new(RwLock::new(SnmpMonitoringSnapshot::default())), interval_seconds: Arc::new(AtomicU64::new(POLL_INTERVAL_SECONDS)), toner_interval_seconds: Arc::new(AtomicU64::new(POLL_INTERVAL_SECONDS)), tray_interval_seconds: Arc::new(AtomicU64::new(POLL_INTERVAL_SECONDS)), error_interval_seconds: Arc::new(AtomicU64::new(POLL_INTERVAL_SECONDS)), interval_changed }
     }
 }
 
@@ -407,6 +409,7 @@ pub async fn start(paths: store::DatabasePaths, state: &SnmpMonitoringState, rea
     let toner_interval_seconds = state.toner_interval_seconds.clone();
     let tray_interval_seconds = state.tray_interval_seconds.clone();
     let error_interval_seconds = state.error_interval_seconds.clone();
+    let mut interval_changes = state.interval_changed.subscribe();
     {
         let mut current = snapshot.write().await;
         current.running = true;
@@ -446,8 +449,19 @@ pub async fn start(paths: store::DatabasePaths, state: &SnmpMonitoringState, rea
                 if let Err(error) = app.emit("snmp-cycle-complete", completed_snapshot) {
                     tracing::warn!("Could not publish completed SNMP cycle to the frontend: {error}");
                 }
+            } else {
+                let next_counter = (last_counter + Duration::from_secs(interval_seconds.load(Ordering::Relaxed))).saturating_duration_since(now);
+                let next_toner = (last_toner + Duration::from_secs(toner_interval_seconds.load(Ordering::Relaxed))).saturating_duration_since(now);
+                let next_trays = (last_trays + Duration::from_secs(tray_interval_seconds.load(Ordering::Relaxed))).saturating_duration_since(now);
+                let next_errors = (last_errors + Duration::from_secs(error_interval_seconds.load(Ordering::Relaxed))).saturating_duration_since(now);
+                let wait = next_counter.min(next_toner).min(next_trays).min(next_errors);
+                tokio::select! {
+                    _ = tokio::time::sleep(wait) => {},
+                    changed = interval_changes.changed() => {
+                        if changed.is_err() { break; }
+                    }
+                }
             }
-            tokio::time::sleep(Duration::from_millis(250)).await;
         }
     }));
     Ok(())
@@ -469,6 +483,7 @@ pub async fn set_snmp_poll_interval(seconds: u64, state: tauri::State<'_, SnmpMo
         return Err("SNMP refresh interval must be 5, 15, 30 or 60 seconds".to_string());
     }
     state.interval_seconds.store(seconds, Ordering::Relaxed);
+    state.interval_changed.send_replace(());
     state.snapshot.write().await.interval_seconds = seconds;
     Ok(())
 }
@@ -491,6 +506,7 @@ pub async fn set_snmp_refresh_intervals(
     state.toner_interval_seconds.store(toner_seconds, Ordering::Relaxed);
     state.tray_interval_seconds.store(tray_seconds, Ordering::Relaxed);
     state.error_interval_seconds.store(error_seconds, Ordering::Relaxed);
+    state.interval_changed.send_replace(());
     state.snapshot.write().await.interval_seconds = counter_seconds;
     Ok(())
 }
