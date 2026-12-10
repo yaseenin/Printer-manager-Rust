@@ -10,6 +10,7 @@ export default defineConfig({
     port: 1420,
     strictPort: true,
     host: host || false,
+    headers: { "Cache-Control": "no-store, no-cache, must-revalidate" },
     hmr: host ? { protocol: "ws", host, port: 1421 } : undefined,
     watch: { ignored: ["**/src-tauri/**"] },
   },
