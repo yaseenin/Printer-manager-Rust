@@ -176,7 +176,7 @@ fn process_sample() -> ProcessSample {
         } else { 0 };
 
         let mut memory = ProcessMemoryCountersEx {
-            cb: std::mem::size_of::<ProcessMemoryCounters>() as u32,
+            cb: std::mem::size_of::<ProcessMemoryCountersEx>() as u32,
             page_fault_count: 0, peak_working_set_size: 0, working_set_size: 0,
             quota_peak_paged_pool_usage: 0, quota_paged_pool_usage: 0,
             quota_peak_non_paged_pool_usage: 0, quota_non_paged_pool_usage: 0,
