@@ -68,8 +68,9 @@ pub fn record(message: impl Into<String>) {
 fn start_process_sampler() -> io::Result<()> {
     thread::Builder::new().name("performance-process-sampler".to_string()).spawn(|| {
         let mut previous = process_sample();
+        let mut high_cpu_samples = 0u8;
         loop {
-            thread::sleep(std::time::Duration::from_secs(60));
+            thread::sleep(std::time::Duration::from_secs(10));
             let current = process_sample();
             let elapsed = current.sampled_at.saturating_sub(previous.sampled_at).max(1) as f64;
             let cpu_seconds = current.cpu_100ns.saturating_sub(previous.cpu_100ns) as f64 / 10_000_000.0;
@@ -84,6 +85,21 @@ fn start_process_sampler() -> io::Result<()> {
                 current.handles,
                 logical_cpus as usize
             ));
+            if cpu_percent >= 80.0 {
+                high_cpu_samples = high_cpu_samples.saturating_add(1);
+                if high_cpu_samples == 3 {
+                    record(format!(
+                        "high_cpu_warning sustained_seconds=30 cpu_percent={:.2} working_set_mb={} private_mb={} threads={} handles={}",
+                        cpu_percent,
+                        current.working_set / 1_048_576,
+                        current.private_bytes / 1_048_576,
+                        current.threads,
+                        current.handles
+                    ));
+                }
+            } else {
+                high_cpu_samples = 0;
+            }
             previous = current;
         }
     })?;
