@@ -154,7 +154,7 @@ async fn publish_counter(
     current.updated_at = Some(Local::now().format("%Y-%m-%d %H:%M:%S%.3f").to_string());
 }
 
-async fn poll_cycle(
+async fn poll_cycle_inner(
     paths: store::DatabasePaths,
     snapshot: Arc<RwLock<SnmpMonitoringSnapshot>>,
     readings: SharedPrinterReadings,
@@ -408,6 +408,37 @@ async fn poll_cycle(
 
     (printers, errors)
 }
+async fn poll_cycle(
+    paths: store::DatabasePaths,
+    snapshot: Arc<RwLock<SnmpMonitoringSnapshot>>,
+    readings: SharedPrinterReadings,
+    read_counter: bool,
+    read_toner: bool,
+    read_trays: bool,
+    read_errors: bool,
+) -> (Vec<PrinterSnmpSnapshot>, Vec<String>) {
+    let started = Instant::now();
+    let result = poll_cycle_inner(
+        paths, snapshot, readings, read_counter, read_toner, read_trays, read_errors,
+    ).await;
+    let elapsed_ms = started.elapsed().as_millis();
+    let online = result.0.iter()
+        .filter(|printer| printer.info.as_ref().is_some_and(|info| info.snmp_reachable))
+        .count();
+    crate::performance_logging::record(format!(
+        "snmp_cycle duration_ms={} printers={} online={} errors={} counter={} toner={} trays={} error_details={}",
+        elapsed_ms, result.0.len(), online, result.1.len(),
+        read_counter, read_toner, read_trays, read_errors
+    ));
+    if !result.1.is_empty() {
+        crate::performance_logging::record(format!(
+            "snmp_cycle_errors count={} details={}",
+            result.1.len(), result.1.join(" | ")
+        ));
+    }
+    (result.0, result.1)
+}
+
 pub async fn start(paths: store::DatabasePaths, state: &SnmpMonitoringState, readings: SharedPrinterReadings, app: tauri::AppHandle) -> Result<(), String> {
     let mut task_slot = state.task.lock().await;
     if task_slot.as_ref().is_some_and(|task| !task.is_finished()) { return Ok(()); }
