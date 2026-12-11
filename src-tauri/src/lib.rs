@@ -244,13 +244,19 @@ async fn snmp_get_value(ip: String, oid: String) -> Option<String> {
 
 #[tauri::command]
 async fn get_dashboard_data(databases: tauri::State<'_, store::DatabasePaths>) -> Result<serde_json::Value, String> {
+    let started = std::time::Instant::now();
     let paths = databases.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || store::dashboard(&paths)).await.map_err(|e| e.to_string())?
+    let result = tauri::async_runtime::spawn_blocking(move || store::dashboard(&paths)).await.map_err(|e| e.to_string())?;
+    performance_logging::record(format!("dashboard_query name=summary duration_ms={}", started.elapsed().as_millis()));
+    result
 }
 #[tauri::command]
 async fn get_machine_list(databases: tauri::State<'_, store::DatabasePaths>) -> Result<serde_json::Value, String> {
+    let started = std::time::Instant::now();
     let paths = databases.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || store::machine_list(&paths)).await.map_err(|e| e.to_string())?
+    let result = tauri::async_runtime::spawn_blocking(move || store::machine_list(&paths)).await.map_err(|e| e.to_string())?;
+    performance_logging::record(format!("dashboard_query name=machine_list duration_ms={}", started.elapsed().as_millis()));
+    result
 }
 #[tauri::command]
 async fn add_printer(
@@ -338,8 +344,11 @@ async fn get_analytics_report(
 #[tauri::command]
 async fn get_analytics_daily(days: i64, databases: tauri::State<'_, store::DatabasePaths>) -> Result<serde_json::Value, String> {
     if !(1..=365).contains(&days) { return Err("Analytics range must be between 1 and 365 days".into()); }
+    let started = std::time::Instant::now();
     let paths = databases.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || store::analytics_daily(&paths, days)).await.map_err(|e| e.to_string())?
+    let result = tauri::async_runtime::spawn_blocking(move || store::analytics_daily(&paths, days)).await.map_err(|e| e.to_string())?;
+    performance_logging::record(format!("dashboard_query name=analytics_daily days={} duration_ms={}", days, started.elapsed().as_millis()));
+    result
 }
 #[tauri::command]
 async fn get_analytics_heatmap(days: i64, databases: tauri::State<'_, store::DatabasePaths>) -> Result<serde_json::Value, String> {
