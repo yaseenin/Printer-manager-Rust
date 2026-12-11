@@ -62,6 +62,20 @@ impl SharedPrinterReadings {
         reading.checked_at = Instant::now();
     }
 
+    /// Return only reachability results that are still fresh enough for dashboard display.
+    pub fn cached_online_statuses(&self, max_age: Duration) -> HashMap<i64, bool> {
+        self.entries.read().unwrap_or_else(|error| error.into_inner())
+            .iter()
+            .filter_map(|(machine_id, reading)| {
+                if reading.checked_at.elapsed() <= max_age {
+                    reading.online.map(|online| (*machine_id, online))
+                } else {
+                    None
+                }
+            })
+            .collect()
+    }
+
     /// Wait briefly for the current SNMP cycle to finish this printer's counter read.
     pub fn wait_for_fresh_reading(&self, machine_id: i64, max_age: Duration, wait_limit: Duration) -> Option<CachedPrinterReading> {
         let deadline = Instant::now() + wait_limit;
