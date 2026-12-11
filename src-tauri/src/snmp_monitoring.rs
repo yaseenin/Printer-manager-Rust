@@ -454,8 +454,8 @@ async fn poll_cycle(
     ));
     if !result.1.is_empty() {
         crate::performance_logging::record(format!(
-            "snmp_cycle_errors count={} details={}",
-            result.1.len(), result.1.join(" | ")
+            "snmp_cycle_errors count={}",
+            result.1.len()
         ));
     }
     (result.0, result.1)
