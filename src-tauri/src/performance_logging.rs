@@ -112,7 +112,7 @@ struct FileTime { low: u32, high: u32 }
 
 #[cfg(windows)]
 #[repr(C)]
-struct ProcessMemoryCounters {
+struct ProcessMemoryCountersEx {
     cb: u32,
     page_fault_count: u32,
     peak_working_set_size: usize,
@@ -123,6 +123,7 @@ struct ProcessMemoryCounters {
     quota_non_paged_pool_usage: usize,
     pagefile_usage: usize,
     peak_pagefile_usage: usize,
+    private_usage: usize,
 }
 
 #[cfg(windows)]
@@ -153,7 +154,7 @@ extern "system" {
 #[cfg(windows)]
 #[link(name = "psapi")]
 extern "system" {
-    fn GetProcessMemoryInfo(process: *mut std::ffi::c_void, counters: *mut ProcessMemoryCounters, size: u32) -> i32;
+    fn GetProcessMemoryInfo(process: *mut std::ffi::c_void, counters: *mut ProcessMemoryCountersEx, size: u32) -> i32;
 }
 
 #[cfg(windows)]
@@ -174,12 +175,12 @@ fn process_sample() -> ProcessSample {
             file_time_value(kernel).saturating_add(file_time_value(user))
         } else { 0 };
 
-        let mut memory = ProcessMemoryCounters {
+        let mut memory = ProcessMemoryCountersEx {
             cb: std::mem::size_of::<ProcessMemoryCounters>() as u32,
             page_fault_count: 0, peak_working_set_size: 0, working_set_size: 0,
             quota_peak_paged_pool_usage: 0, quota_paged_pool_usage: 0,
             quota_peak_non_paged_pool_usage: 0, quota_non_paged_pool_usage: 0,
-            pagefile_usage: 0, peak_pagefile_usage: 0,
+            pagefile_usage: 0, peak_pagefile_usage: 0, private_usage: 0,
         };
         let memory_ok = GetProcessMemoryInfo(process, &mut memory, memory.cb) != 0;
         let mut handles = 0;
@@ -204,7 +205,7 @@ fn process_sample() -> ProcessSample {
             sampled_at: SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs(),
             cpu_100ns,
             working_set: if memory_ok { memory.working_set_size } else { 0 },
-            private_bytes: if memory_ok { memory.pagefile_usage } else { 0 },
+            private_bytes: if memory_ok { memory.private_usage } else { 0 },
             threads,
             handles,
         }
