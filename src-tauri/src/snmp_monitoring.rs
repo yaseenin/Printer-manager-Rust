@@ -178,7 +178,7 @@ async fn poll_cycle_inner(
 
     // PHASE 1 - Ping at the counter cadence; detail-only cycles reuse the latest reachability result.
     let mut online_targets = Vec::new();
-    if read_counter {
+    if read_counter || read_toner || read_trays || read_errors {
         let mut ping_workers = JoinSet::new();
         for target in targets {
             let semaphore = semaphore.clone();
