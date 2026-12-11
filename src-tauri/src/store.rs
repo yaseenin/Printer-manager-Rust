@@ -285,13 +285,22 @@ pub fn dashboard(paths: &DatabasePaths) -> Result<Value, String> {
 }
 
 pub fn machine_list(paths: &DatabasePaths) -> Result<Value, String> {
+    machine_list_with_online_cache(paths, &std::collections::HashMap::new())
+}
+
+pub fn machine_list_with_online_cache(
+    paths: &DatabasePaths,
+    cached_online: &std::collections::HashMap<i64, bool>,
+) -> Result<Value, String> {
     let conn = open_read_only(&paths.primary)?;
     let mut output = Vec::new();
     let today = Local::now().date_naive().format("%Y-%m-%d").to_string();
     let active = machines(&conn)?.into_iter().filter(|machine| machine["active"].as_i64().unwrap_or(1) != 0).collect::<Vec<_>>();
     let machine_ids = active.iter().map(|machine| machine["id"].as_i64().unwrap_or_default()).collect::<Vec<_>>();
     let daily = daily_rows_for_machines(&conn, &machine_ids, 30)?;
-    let online_status = ping_machines_concurrently(&active);
+    let stale_machines = active.iter().filter(|machine| !cached_online.contains_key(&machine["id"].as_i64().unwrap_or_default())).cloned().collect::<Vec<_>>();
+    let mut online_status = cached_online.clone();
+    online_status.extend(ping_machines_concurrently(&stale_machines));
     let counters = latest_counters(&conn)?;
     for machine in active {
         let id = machine["id"].as_i64().unwrap_or_default();
