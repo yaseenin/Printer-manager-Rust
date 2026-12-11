@@ -251,10 +251,14 @@ async fn get_dashboard_data(databases: tauri::State<'_, store::DatabasePaths>) -
     result
 }
 #[tauri::command]
-async fn get_machine_list(databases: tauri::State<'_, store::DatabasePaths>) -> Result<serde_json::Value, String> {
+async fn get_machine_list(
+    databases: tauri::State<'_, store::DatabasePaths>,
+    readings: tauri::State<'_, snmp_monitoring::SharedPrinterReadings>,
+) -> Result<serde_json::Value, String> {
     let started = std::time::Instant::now();
     let paths = databases.inner().clone();
-    let result = tauri::async_runtime::spawn_blocking(move || store::machine_list(&paths)).await.map_err(|e| e.to_string())?;
+    let cached_online = readings.inner().cached_online_statuses(std::time::Duration::from_secs(10));
+    let result = tauri::async_runtime::spawn_blocking(move || store::machine_list_with_online_cache(&paths, &cached_online)).await.map_err(|e| e.to_string())?;
     performance_logging::record(format!("dashboard_query name=machine_list duration_ms={}", started.elapsed().as_millis()));
     result
 }
