@@ -221,11 +221,17 @@ export default function App() {
  useEffect(()=>{
   if(monitoringPaused)return;
   let active=true;
+  let dashboardRefreshInProgress=false;
+  let lastDashboardRefresh=0;
   let unlisten:(()=>void)|undefined;
   void listen<{running:boolean;interval_seconds:number;counter_updated?:boolean;printer_count:number;last_cycle_at?:string;updated_at?:string;last_error?:string;printers:SnmpItem[]}>("snmp-cycle-complete",async(event)=>{
    if(!active)return;
    setSnmpState(event.payload);
    if(!event.payload.counter_updated)return;
+   const now=Date.now();
+   if(dashboardRefreshInProgress||now-lastDashboardRefresh<10000)return;
+   dashboardRefreshInProgress=true;
+   lastDashboardRefresh=now;
    try{
     const [updatedPrinters,updatedDashboardDaily]=await Promise.all([invoke<Printer[]>("get_machine_list"),invoke<Daily>("get_analytics_daily",{days:dashboardDays})]);
     if(!active)return;
@@ -234,6 +240,7 @@ export default function App() {
     setPrinters(updatedPrinters);
     setDashboardDaily(updatedDashboardDaily);
    }catch(e){if(active)setError(String(e));}
+   finally{dashboardRefreshInProgress=false;}
   }).then(fn=>{if(active)unlisten=fn;else fn();});
   return()=>{active=false;unlisten?.();};
  },[monitoringPaused,dashboardDays]);
