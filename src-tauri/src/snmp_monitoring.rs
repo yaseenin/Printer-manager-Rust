@@ -9,6 +9,7 @@ use tokio::time::timeout;
 
 const POLL_INTERVAL_SECONDS: u64 = 60;
 const MAX_CONCURRENT_SNMP: usize = 5;
+const SERIAL_RETRY_INTERVAL: Duration = Duration::from_secs(15 * 60);
 
 /// In-memory readings shared by SNMP monitoring and analytics.
 /// This cache does not write to or change the database.
@@ -23,11 +24,25 @@ pub struct CachedPrinterReading {
 #[derive(Clone, Default)]
 pub struct SharedPrinterReadings {
     entries: Arc<StdRwLock<HashMap<i64, CachedPrinterReading>>>,
+    serial_attempts: Arc<StdRwLock<HashMap<i64, Instant>>>,
 }
 
 impl SharedPrinterReadings {
     pub fn clear(&self) {
         self.entries.write().unwrap_or_else(|error| error.into_inner()).clear();
+        self.serial_attempts.write().unwrap_or_else(|error| error.into_inner()).clear();
+    }
+
+    fn should_probe_serial(&self, machine_id: i64) -> bool {
+        self.serial_attempts.read().unwrap_or_else(|error| error.into_inner())
+            .get(&machine_id)
+            .map(|last_attempt| last_attempt.elapsed() >= SERIAL_RETRY_INTERVAL)
+            .unwrap_or(true)
+    }
+
+    fn mark_serial_attempt(&self, machine_id: i64) {
+        self.serial_attempts.write().unwrap_or_else(|error| error.into_inner())
+            .insert(machine_id, Instant::now());
     }
 
     fn publish_ping(&self, machine_id: i64, online: Option<bool>) {
@@ -277,26 +292,24 @@ async fn poll_cycle_inner(
                     if let Some(value) = counter {
                         publish_counter(&snapshot, &target, value).await;
                         let paths = paths.clone();
-                        let machine_id = target.id;
-                        if let Err(error) = tauri::async_runtime::spawn_blocking(move || {
-                            store::insert_counter(&paths, machine_id, value)
-                        }).await.map_err(|error| error.to_string()).and_then(|result| result) {
-                            errors.push(format!("{}: counter database write failed: {}", target.name, error));
-                        }
-                    }
-                }
-                Ok(Err(error)) => errors.push(format!("Counter worker failed: {error}")),
-                Err(error) => errors.push(format!("Counter task failed: {error}")),
-            }
-        }
-    }
-
-    // PHASE 3 - Read and save serial numbers independently from other printer details.
+       // PHASE 3 - Read serial numbers once, then retry missing values at a controlled interval.
     let mut serials = std::collections::HashMap::<i64, Option<String>>::new();
     if read_counter {
-    
         let mut serial_workers = JoinSet::new();
         for target in online_targets.iter().cloned() {
+            let existing_serial = snapshot.read().await.printers.iter()
+                .find(|item| item.machine_id == target.id)
+                .and_then(|item| item.info.as_ref())
+                .and_then(|info| info.serial_number.clone());
+            if let Some(serial) = existing_serial {
+                serials.insert(target.id, Some(serial));
+                continue;
+            }
+            if !readings.should_probe_serial(target.id) {
+                serials.insert(target.id, None);
+                continue;
+            }
+            readings.mark_serial_attempt(target.id);
             let semaphore = semaphore.clone();
             serial_workers.spawn(async move {
                 let permit = semaphore.acquire_owned().await.map_err(|error| error.to_string())?;
@@ -314,7 +327,7 @@ async fn poll_cycle_inner(
                 Ok::<_, String>((target, serial))
             });
         }
-    
+
         while let Some(result) = serial_workers.join_next().await {
             match result {
                 Ok(Ok((target, Ok(serial)))) => {
@@ -333,6 +346,23 @@ async fn poll_cycle_inner(
                 }
                 Ok(Ok((target, Err(error)))) => {
                     errors.push(format!("{}: serial read failed: {}", target.name, error));
+                    serials.insert(target.id, None);
+                }
+                Ok(Err(error)) => errors.push(format!("Serial worker failed: {error}")),
+                Err(error) => errors.push(format!("Serial task failed: {error}")),
+            }
+        }
+    } else {
+        for target in &online_targets {
+            let serial = snapshot.read().await.printers.iter()
+                .find(|item| item.machine_id == target.id)
+                .and_then(|item| item.info.as_ref())
+                .and_then(|info| info.serial_number.clone());
+            serials.insert(target.id, serial);
+        }
+    }
+
+  errors.push(format!("{}: serial read failed: {}", target.name, error));
                     serials.insert(target.id, None);
                 }
                 Ok(Err(error)) => errors.push(format!("Serial worker failed: {error}")),
