@@ -292,7 +292,21 @@ async fn poll_cycle_inner(
                     if let Some(value) = counter {
                         publish_counter(&snapshot, &target, value).await;
                         let paths = paths.clone();
-       // PHASE 3 - Read serial numbers once, then retry missing values at a controlled interval.
+                        let machine_id = target.id;
+                        if let Err(error) = tauri::async_runtime::spawn_blocking(move || {
+                            store::insert_counter(&paths, machine_id, value)
+                        }).await.map_err(|error| error.to_string()).and_then(|result| result) {
+                            errors.push(format!("{}: counter database write failed: {}", target.name, error));
+                        }
+                    }
+                }
+                Ok(Err(error)) => errors.push(format!("Counter worker failed: {error}")),
+                Err(error) => errors.push(format!("Counter task failed: {error}")),
+            }
+        }
+    }
+
+    // PHASE 3 - Read serial numbers once, then retry missing values at a controlled interval.
     let mut serials = std::collections::HashMap::<i64, Option<String>>::new();
     if read_counter {
         let mut serial_workers = JoinSet::new();
@@ -346,23 +360,6 @@ async fn poll_cycle_inner(
                 }
                 Ok(Ok((target, Err(error)))) => {
                     errors.push(format!("{}: serial read failed: {}", target.name, error));
-                    serials.insert(target.id, None);
-                }
-                Ok(Err(error)) => errors.push(format!("Serial worker failed: {error}")),
-                Err(error) => errors.push(format!("Serial task failed: {error}")),
-            }
-        }
-    } else {
-        for target in &online_targets {
-            let serial = snapshot.read().await.printers.iter()
-                .find(|item| item.machine_id == target.id)
-                .and_then(|item| item.info.as_ref())
-                .and_then(|info| info.serial_number.clone());
-            serials.insert(target.id, serial);
-        }
-    }
-
-  errors.push(format!("{}: serial read failed: {}", target.name, error));
                     serials.insert(target.id, None);
                 }
                 Ok(Err(error)) => errors.push(format!("Serial worker failed: {error}")),
