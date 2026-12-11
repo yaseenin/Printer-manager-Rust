@@ -176,7 +176,7 @@ async fn poll_cycle_inner(
     let mut errors = Vec::new();
     let mut printers = Vec::new();
 
-    // PHASE 1 - Ping at the counter cadence; detail-only cycles reuse the latest reachability result.
+    // PHASE 1 - Ping before every SNMP polling cycle; skip all SNMP work when ping fails.
     let mut online_targets = Vec::new();
     if read_counter || read_toner || read_trays || read_errors {
         let mut ping_workers = JoinSet::new();
