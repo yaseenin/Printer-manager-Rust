@@ -143,14 +143,16 @@ export default function App() {
   refreshInProgress.current=true;
   setBusy(true); setError("");
   try{
+   const dailyTask=invoke<Daily>("get_analytics_daily",{days:range});
+   const dashboardDailyTask=range===dashboardDays?dailyTask:invoke<Daily>("get_analytics_daily",{days:dashboardDays});
    const tasks=await Promise.allSettled([
-    invoke<Dashboard>("get_dashboard_data"),invoke<Printer[]>("get_machine_list"),invoke<Daily>("get_analytics_daily",{days:range}),
+    invoke<Dashboard>("get_dashboard_data"),invoke<Printer[]>("get_machine_list"),dailyTask,
     invoke<{days:string[];slots:number[][]}>("get_analytics_heatmap",{days:range}),invoke<Record<string,number>>("get_analytics_live"),
     invoke<{hour:number|null;clicks:number}>("get_analytics_peak"),
     invoke<Consumable[]>("get_consumables_data"),invoke<ConsumableLog[]>("get_consumable_logs"),
     invoke<DbStatus>("get_database_paths"),invoke<Engine>("get_engine_status"),
     invoke<{running:boolean;interval_seconds:number;counter_updated?:boolean;printer_count:number;last_cycle_at?:string;updated_at?:string;last_error?:string;printers:SnmpItem[]}>("get_snmp_monitoring_status"),
-    invoke<Daily>("get_analytics_daily",{days:dashboardDays})
+    dashboardDailyTask
    ]);
    const [d,p,da,h,lv,pk,cs,lg,ds,en,sm,dd]=tasks;
    const failures:string[]=[];
