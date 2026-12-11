@@ -4,7 +4,7 @@ use std::process::Command;
 use std::time::Duration;
 
 const PRINTER_PORT: u16 = 9100;
-const CONNECT_TIMEOUT: Duration = Duration::from_millis(1_000);
+const CONNECT_TIMEOUT: Duration = Duration::from_millis(500);
 
 #[derive(Debug, Clone, Serialize)]
 pub struct PingResult {
@@ -31,7 +31,7 @@ pub fn check_printer(ip: &str) -> Result<PingResult, String> {
 
     let output = if cfg!(windows) {
         Command::new("ping")
-            .args(["-n", "1", "-w", "1000", &address.to_string()])
+            .args(["-n", "1", "-w", "500", &address.to_string()])
             .output()
     } else {
         Command::new("ping")
