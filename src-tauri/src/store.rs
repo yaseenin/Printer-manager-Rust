@@ -171,24 +171,110 @@ fn latest_counter(conn: &Connection, machine_id: i64) -> Result<Value, String> {
     })
 }
 
+// Batch the same daily-counter calculation for all active printers. This keeps
+// the legacy result semantics while avoiding two full counter-history queries
+// per printer. Read-only: no database objects or records are changed.
+fn daily_rows_for_machines(
+    conn: &Connection,
+    machine_ids: &[i64],
+    days: i64,
+) -> Result<std::collections::HashMap<i64, Vec<(String, i64)>>, String> {
+    let today = Local::now().date_naive();
+    let start = today - Duration::days(days.saturating_sub(1));
+    let tomorrow = today + Duration::days(1);
+    let start_timestamp = start.and_hms_opt(0, 0, 0).unwrap().format("%Y-%m-%d %H:%M:%S").to_string();
+    let end_timestamp = tomorrow.and_hms_opt(0, 0, 0).unwrap().format("%Y-%m-%d %H:%M:%S").to_string();
+    let mut maxima = std::collections::HashMap::<i64, std::collections::HashMap<String, i64>>::new();
+    {
+        let mut stmt = conn.prepare(
+            "SELECT machine_id, substr(timestamp,1,10), MAX(total_impressions)
+             FROM machine_counters WHERE timestamp>=?1 AND timestamp<?2
+             GROUP BY machine_id, substr(timestamp,1,10)"
+        ).map_err(|error| error.to_string())?;
+        let rows = stmt.query_map(rusqlite::params![start_timestamp, end_timestamp], |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?, row.get::<_, Option<i64>>(2)?.unwrap_or(0)))
+        }).map_err(|error| error.to_string())?;
+        for row in rows {
+            let (machine_id, day, maximum) = row.map_err(|error| error.to_string())?;
+            maxima.entry(machine_id).or_default().insert(day, maximum);
+        }
+    }
+    let mut baselines = std::collections::HashMap::<i64, i64>::new();
+    {
+        let mut stmt = conn.prepare(
+            "SELECT machine_id, MAX(total_impressions) FROM machine_counters
+             WHERE timestamp < ?1 GROUP BY machine_id"
+        ).map_err(|error| error.to_string())?;
+        let rows = stmt.query_map([start_timestamp], |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, Option<i64>>(1)?.unwrap_or(0)))
+        }).map_err(|error| error.to_string())?;
+        for row in rows {
+            let (machine_id, baseline) = row.map_err(|error| error.to_string())?;
+            baselines.insert(machine_id, baseline);
+        }
+    }
+    let mut result = std::collections::HashMap::with_capacity(machine_ids.len());
+    for machine_id in machine_ids {
+        let machine_maxima = maxima.remove(machine_id).unwrap_or_default();
+        let mut last_max = baselines.get(machine_id).copied().unwrap_or(0);
+        let mut output = Vec::with_capacity(days.max(0) as usize);
+        let mut day = start;
+        while day <= today {
+            let key = day.format("%Y-%m-%d").to_string();
+            if let Some(current_max) = machine_maxima.get(&key) {
+                let clicks = if last_max > 0 { (current_max - last_max).max(0) } else { 0 };
+                output.push((key, clicks));
+                last_max = *current_max;
+            } else {
+                output.push((key, 0));
+            }
+            day += Duration::days(1);
+        }
+        result.insert(*machine_id, output);
+    }
+    Ok(result)
+}
+
+fn ping_machines_concurrently(machines: &[Value]) -> std::collections::HashMap<i64, bool> {
+    std::thread::scope(|scope| {
+        let workers = machines.iter().map(|machine| {
+            let id = machine["id"].as_i64().unwrap_or_default();
+            let ip = machine["ip"].as_str().unwrap_or("").to_string();
+            scope.spawn(move || (id, crate::ping::check_printer(&ip).map(|result| result.online).unwrap_or(false)))
+        }).collect::<Vec<_>>();
+        workers.into_iter().filter_map(|worker| worker.join().ok()).collect()
+    })
+}
+
+fn latest_counters(conn: &Connection) -> Result<std::collections::HashMap<i64, Value>, String> {
+    let mut result = std::collections::HashMap::new();
+    let mut stmt = conn.prepare(
+        "SELECT counters.machine_id, counters.timestamp, counters.total_impressions
+         FROM machine_counters AS counters
+         INNER JOIN (SELECT machine_id, MAX(id) AS latest_id FROM machine_counters GROUP BY machine_id) AS latest
+         ON counters.id = latest.latest_id"
+    ).map_err(|error| error.to_string())?;
+    let rows = stmt.query_map([], |row| {
+        Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?, row.get::<_, Option<i64>>(2)?))
+    }).map_err(|error| error.to_string())?;
+    for row in rows {
+        let (machine_id, timestamp, total) = row.map_err(|error| error.to_string())?;
+        result.insert(machine_id, json!({"timestamp":timestamp,"total_impressions":total}));
+    }
+    Ok(result)
+}
+
 pub fn dashboard(paths: &DatabasePaths) -> Result<Value, String> {
     let conn = open_existing_database(&paths.primary)?;
     let list = machines(&conn)?.into_iter()
         .filter(|machine| machine["active"].as_i64().unwrap_or(1) != 0)
         .collect::<Vec<_>>();
     let today = Local::now().date_naive().format("%Y-%m-%d").to_string();
-    let mut online = 0_i64;
-    let mut offline = 0_i64;
-    let mut today_total = 0_i64;
-    for machine in &list {
-        let ip = machine["ip"].as_str().unwrap_or("");
-        match crate::ping::check_printer(ip) {
-            Ok(result) if result.online => online += 1,
-            _ => offline += 1,
-        }
-        let rows = daily_rows(&conn, machine["id"].as_i64().unwrap_or_default(), 30)?;
-        today_total += rows.iter().find(|(day, _)| day == &today).map(|(_, clicks)| *clicks).unwrap_or(0);
-    }
+    let machine_ids = list.iter().map(|machine| machine["id"].as_i64().unwrap_or_default()).collect::<Vec<_>>();
+    let daily = daily_rows_for_machines(&conn, &machine_ids, 30)?;
+    let online = ping_machines_concurrently(&list).values().filter(|online| **online).count() as i64;
+    let offline = list.len() as i64 - online;
+    let today_total = daily.values().map(|rows| rows.iter().find(|(day, _)| day == &today).map(|(_, clicks)| *clicks).unwrap_or(0)).sum::<i64>();
     Ok(json!({
         "total_machines": list.len(),
         "online": online,
@@ -202,14 +288,19 @@ pub fn machine_list(paths: &DatabasePaths) -> Result<Value, String> {
     let conn = open_read_only(&paths.primary)?;
     let mut output = Vec::new();
     let today = Local::now().date_naive().format("%Y-%m-%d").to_string();
-    for machine in machines(&conn)?.into_iter().filter(|machine| machine["active"].as_i64().unwrap_or(1) != 0) {
+    let active = machines(&conn)?.into_iter().filter(|machine| machine["active"].as_i64().unwrap_or(1) != 0).collect::<Vec<_>>();
+    let machine_ids = active.iter().map(|machine| machine["id"].as_i64().unwrap_or_default()).collect::<Vec<_>>();
+    let daily = daily_rows_for_machines(&conn, &machine_ids, 30)?;
+    let online_status = ping_machines_concurrently(&active);
+    let counters = latest_counters(&conn)?;
+    for machine in active {
         let id = machine["id"].as_i64().unwrap_or_default();
-        let rows = daily_rows(&conn, id, 30)?;
+        let rows = daily.get(&id).map(Vec::as_slice).unwrap_or(&[]);
         let today_prints = rows.iter().find(|(day, _)| day == &today).map(|(_, value)| *value).unwrap_or(0);
         let yesterday_prints = rows.iter().rev().find(|(day, _)| day < &today).map(|(_, value)| *value).unwrap_or(0);
         let ip = machine["ip"].as_str().unwrap_or("");
-        let online = crate::ping::check_printer(ip).map(|result| result.online).unwrap_or(false);
-        let counter = latest_counter(&conn, id)?;
+        let online = online_status.get(&id).copied().unwrap_or(false);
+        let counter = counters.get(&id).cloned().unwrap_or(Value::Null);
         output.push(json!({
             "id": id,
             "name": machine["name"],
@@ -250,9 +341,14 @@ pub fn analytics_daily(paths: &DatabasePaths, days: i64) -> Result<Value, String
     let conn = open_read_only(&paths.primary)?;
     let start = (Local::now().date_naive() - Duration::days(days - 1)).format("%Y-%m-%d").to_string();
     let mut totals = std::collections::BTreeMap::<String, i64>::new();
-    for machine in machines(&conn)?.into_iter().filter(|machine| machine["active"].as_i64().unwrap_or(1) != 0) {
-        for (day, clicks) in daily_rows(&conn, machine["id"].as_i64().unwrap_or_default(), days)? {
-            if day >= start { *totals.entry(day).or_default() += clicks; }
+    let machine_ids = machines(&conn)?.into_iter()
+        .filter(|machine| machine["active"].as_i64().unwrap_or(1) != 0)
+        .map(|machine| machine["id"].as_i64().unwrap_or_default())
+        .collect::<Vec<_>>();
+    let daily = daily_rows_for_machines(&conn, &machine_ids, days)?;
+    for rows in daily.values() {
+        for (day, clicks) in rows {
+            if day >= &start { *totals.entry(day.clone()).or_default() += *clicks; }
         }
     }
     let data = totals.into_iter().map(|(date, clicks)| json!({"date":date,"clicks":clicks})).collect::<Vec<_>>();
