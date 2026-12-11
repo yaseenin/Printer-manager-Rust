@@ -186,9 +186,15 @@ async fn poll_cycle_inner(
                 let permit = semaphore.acquire_owned().await.map_err(|error| error.to_string())?;
                 let _permit = permit;
                 let ip = target.ip.clone();
+                let started = Instant::now();
                 let result = tauri::async_runtime::spawn_blocking(move || {
                     crate::ping::check_printer(&ip).map(|status| status.online)
                 }).await.map_err(|error| error.to_string())?;
+                crate::performance_logging::record(format!(
+                    "ping machine_id={} duration_ms={} result={}",
+                    target.id, started.elapsed().as_millis(),
+                    result.as_ref().map(|online| if *online { "online" } else { "offline" }).unwrap_or("error")
+                ));
                 Ok::<_, String>((target, result))
             });
         }
@@ -251,9 +257,14 @@ async fn poll_cycle_inner(
                 let permit = semaphore.acquire_owned().await.map_err(|error| error.to_string())?;
                 let _permit = permit;
                 let ip = target.ip.clone();
+                let started = Instant::now();
                 let counter = tauri::async_runtime::spawn_blocking(move || {
                     snmp::probe_and_read_counter(&ip)
                 }).await.map_err(|error| error.to_string())?;
+                crate::performance_logging::record(format!(
+                    "snmp_counter machine_id={} duration_ms={} found={}",
+                    target.id, started.elapsed().as_millis(), counter.is_some()
+                ));
                 Ok::<_, String>((target, counter))
             });
         }
@@ -291,9 +302,15 @@ async fn poll_cycle_inner(
                 let permit = semaphore.acquire_owned().await.map_err(|error| error.to_string())?;
                 let _permit = permit;
                 let ip = target.ip.clone();
+                let started = Instant::now();
                 let serial = tauri::async_runtime::spawn_blocking(move || {
                     snmp::probe_serial_number(&ip)
                 }).await.map_err(|error| error.to_string())?;
+                crate::performance_logging::record(format!(
+                    "snmp_serial machine_id={} duration_ms={} found={}",
+                    target.id, started.elapsed().as_millis(),
+                    serial.as_ref().map(|value| value.is_some()).unwrap_or(false)
+                ));
                 Ok::<_, String>((target, serial))
             });
         }
@@ -345,6 +362,7 @@ async fn poll_cycle_inner(
             let permit = semaphore.acquire_owned().await.map_err(|error| error.to_string())?;
             let _permit = permit;
             let ip = target.ip.clone();
+            let detail_started = Instant::now();
             let info = tauri::async_runtime::spawn_blocking(move || {
                 let mut info = previous_info.unwrap_or_else(|| snmp::PrinterSnmpInfo {
                     ip: ip.clone(), snmp_reachable: true, total_impressions: None,
@@ -376,6 +394,10 @@ async fn poll_cycle_inner(
                 }
                 Ok::<_, String>(info)
             }).await.map_err(|error| error.to_string())?;
+            crate::performance_logging::record(format!(
+                "snmp_details machine_id={} duration_ms={} toner={} trays={} errors={}",
+                target.id, detail_started.elapsed().as_millis(), read_toner, read_trays, read_errors
+            ));
             Ok::<_, String>((target, info))
         });
     }
