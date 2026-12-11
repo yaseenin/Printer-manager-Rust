@@ -4,6 +4,7 @@ mod database;
 mod database_backup;
 mod consumables;
 mod monitoring;
+mod performance_logging;
 mod ping;
 mod snmp;
 mod snmp_monitoring;
@@ -476,6 +477,7 @@ pub fn run() {
         .setup(|app| {
             let log_dir = app.path().app_log_dir()?;
             std::fs::create_dir_all(&log_dir)?;
+            performance_logging::init(&log_dir)?;
 
             // Keep five daily log files, matching the legacy retention count.
             let file_appender = tracing_appender::rolling::Builder::new()
