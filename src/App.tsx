@@ -146,7 +146,7 @@ export default function App() {
    const dailyTask=invoke<Daily>("get_analytics_daily",{days:range});
    const dashboardDailyTask=range===dashboardDays?dailyTask:invoke<Daily>("get_analytics_daily",{days:dashboardDays});
    const tasks=await Promise.allSettled([
-    invoke<Dashboard>("get_dashboard_data"),invoke<Printer[]>("get_machine_list"),dailyTask,
+    invoke<Printer[]>("get_machine_list"),dailyTask,
     invoke<{days:string[];slots:number[][]}>("get_analytics_heatmap",{days:range}),invoke<Record<string,number>>("get_analytics_live"),
     invoke<{hour:number|null;clicks:number}>("get_analytics_peak"),
     invoke<Consumable[]>("get_consumables_data"),invoke<ConsumableLog[]>("get_consumable_logs"),
@@ -154,9 +154,8 @@ export default function App() {
     invoke<{running:boolean;interval_seconds:number;counter_updated?:boolean;printer_count:number;last_cycle_at?:string;updated_at?:string;last_error?:string;printers:SnmpItem[]}>("get_snmp_monitoring_status"),
     dashboardDailyTask
    ]);
-   const [d,p,da,h,lv,pk,cs,lg,ds,en,sm,dd]=tasks;
+   const [p,da,h,lv,pk,cs,lg,ds,en,sm,dd]=tasks;
    const failures:string[]=[];
-   if(d.status==="fulfilled") setDashboard(d.value); else failures.push(String(d.reason));
    if(p.status==="fulfilled") setPrinters(p.value); else failures.push(String(p.reason));
    if(da.status==="fulfilled") setDaily(da.value); else failures.push(String(da.reason));
    if(h.status==="fulfilled") setHeatmap(h.value); else failures.push(String(h.reason));
@@ -168,6 +167,10 @@ export default function App() {
    if(en.status==="fulfilled") setEngine(en.value); else failures.push(String(en.reason));
    if(sm.status==="fulfilled") setSnmpState(sm.value); else failures.push(String(sm.reason));
    if(dd.status==="fulfilled") setDashboardDaily(dd.value); else failures.push(String(dd.reason));
+   if(p.status==="fulfilled"&&dd.status==="fulfilled"){
+    const online=p.value.filter(printer=>printer.online).length;
+    setDashboard({total_machines:p.value.length,online,offline:p.value.length-online,today_prints:dd.value.data[dd.value.data.length-1]?.clicks??0,last_sync:new Date().toLocaleString()});
+   }
    if(failures.length) setError(failures.join(" · "));
   }finally{
    refreshInProgress.current=false;
