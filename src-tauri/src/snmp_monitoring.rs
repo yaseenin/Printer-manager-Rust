@@ -356,15 +356,23 @@ async fn poll_cycle(
                 let serial_found = serial.is_some();
                 if let Some(value) = counter { info.total_impressions = Some(value); }
                 if let Some(value) = serial { info.serial_number = Some(value); }
-                if read_counter {
-                    info.snmp_reachable = snmp::probe_snmp_reachable(&ip)? || counter_found || serial_found;
+                let mut snmp_data_found = counter_found || serial_found;
+                if read_toner {
+                    info.toner = snmp::probe_toner(&ip)?;
+                    snmp_data_found |= !info.toner.is_empty();
                 }
-                if read_toner { info.toner = snmp::probe_toner(&ip)?; }
-                if read_trays { info.trays = snmp::probe_trays(&ip)?; }
+                if read_trays {
+                    info.trays = snmp::probe_trays(&ip)?;
+                    snmp_data_found |= !info.trays.is_empty();
+                }
                 if read_errors {
                     let (alerts, errors) = snmp::probe_errors(&ip)?;
+                    snmp_data_found |= !alerts.is_empty() || !errors.is_empty();
                     info.alerts = alerts;
                     info.errors = errors;
+                }
+                if read_counter {
+                    info.snmp_reachable = snmp_data_found || snmp::probe_snmp_reachable(&ip)?;
                 }
                 Ok::<_, String>(info)
             }).await.map_err(|error| error.to_string())?;
