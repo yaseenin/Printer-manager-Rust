@@ -185,6 +185,7 @@ fn daily_rows_for_machines(
     let start_timestamp = start.and_hms_opt(0, 0, 0).unwrap().format("%Y-%m-%d %H:%M:%S").to_string();
     let end_timestamp = tomorrow.and_hms_opt(0, 0, 0).unwrap().format("%Y-%m-%d %H:%M:%S").to_string();
     let mut maxima = std::collections::HashMap::<i64, std::collections::HashMap<String, i64>>::new();
+    let range_query_started = std::time::Instant::now();
     {
         let mut stmt = conn.prepare(
             "SELECT machine_id, substr(timestamp,1,10), MAX(total_impressions)
@@ -199,7 +200,12 @@ fn daily_rows_for_machines(
             maxima.entry(machine_id).or_default().insert(day, maximum);
         }
     }
+    crate::performance_logging::record(format!(
+        "dashboard_stage name=daily_rows_range_scan days={} duration_ms={}",
+        days, range_query_started.elapsed().as_millis()
+    ));
     let mut baselines = std::collections::HashMap::<i64, i64>::new();
+    let baseline_query_started = std::time::Instant::now();
     {
         let mut stmt = conn.prepare(
             "SELECT machine_id, MAX(total_impressions) FROM machine_counters
@@ -213,6 +219,10 @@ fn daily_rows_for_machines(
             baselines.insert(machine_id, baseline);
         }
     }
+    crate::performance_logging::record(format!(
+        "dashboard_stage name=daily_rows_baseline_scan days={} duration_ms={}",
+        days, baseline_query_started.elapsed().as_millis()
+    ));
     let mut result = std::collections::HashMap::with_capacity(machine_ids.len());
     for machine_id in machine_ids {
         let machine_maxima = maxima.remove(machine_id).unwrap_or_default();
@@ -301,7 +311,13 @@ pub fn machine_list_with_online_cache(
     let stale_machines = active.iter().filter(|machine| !cached_online.contains_key(&machine["id"].as_i64().unwrap_or_default())).cloned().collect::<Vec<_>>();
     let mut online_status = cached_online.clone();
     online_status.extend(ping_machines_concurrently(&stale_machines));
+    let latest_counters_started = std::time::Instant::now();
     let counters = latest_counters(&conn)?;
+    crate::performance_logging::record(format!(
+        "dashboard_stage name=machine_list_latest_counters duration_ms={}",
+        latest_counters_started.elapsed().as_millis()
+    ));
+    let build_output_started = std::time::Instant::now();
     for machine in active {
         let id = machine["id"].as_i64().unwrap_or_default();
         let rows = daily.get(&id).map(Vec::as_slice).unwrap_or(&[]);
@@ -326,6 +342,10 @@ pub fn machine_list_with_online_cache(
             "icon": printer_icon_data_url(paths, id)
         }));
     }
+    crate::performance_logging::record(format!(
+        "dashboard_stage name=machine_list_build_output duration_ms={}",
+        build_output_started.elapsed().as_millis()
+    ));
     Ok(Value::Array(output))
 }
 
