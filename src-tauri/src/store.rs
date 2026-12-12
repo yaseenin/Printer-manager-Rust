@@ -305,12 +305,22 @@ pub fn machine_list_with_online_cache(
     let conn = open_read_only(&paths.primary)?;
     let mut output = Vec::new();
     let today = Local::now().date_naive().format("%Y-%m-%d").to_string();
+    let machine_load_started = std::time::Instant::now();
     let active = machines(&conn)?.into_iter().filter(|machine| machine["active"].as_i64().unwrap_or(1) != 0).collect::<Vec<_>>();
+    crate::performance_logging::record(format!(
+        "dashboard_stage name=machine_list_load_machines duration_ms={}",
+        machine_load_started.elapsed().as_millis()
+    ));
     let machine_ids = active.iter().map(|machine| machine["id"].as_i64().unwrap_or_default()).collect::<Vec<_>>();
     let daily = daily_rows_for_machines(&conn, &machine_ids, 30)?;
     let stale_machines = active.iter().filter(|machine| !cached_online.contains_key(&machine["id"].as_i64().unwrap_or_default())).cloned().collect::<Vec<_>>();
     let mut online_status = cached_online.clone();
+    let ping_started = std::time::Instant::now();
     online_status.extend(ping_machines_concurrently(&stale_machines));
+    crate::performance_logging::record(format!(
+        "dashboard_stage name=machine_list_ping_fallback printers={} duration_ms={}",
+        stale_machines.len(), ping_started.elapsed().as_millis()
+    ));
     let latest_counters_started = std::time::Instant::now();
     let counters = latest_counters(&conn)?;
     crate::performance_logging::record(format!(
