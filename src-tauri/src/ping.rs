@@ -4,7 +4,7 @@ use std::process::Command;
 use std::time::Duration;
 
 const PRINTER_PORT: u16 = 9100;
-const CONNECT_TIMEOUT: Duration = Duration::from_millis(500);
+const CONNECT_TIMEOUT: Duration = Duration::from_millis(50);
 
 #[derive(Debug, Clone, Serialize)]
 pub struct PingResult {
