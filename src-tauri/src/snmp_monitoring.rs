@@ -10,6 +10,7 @@ use tokio::time::timeout;
 const POLL_INTERVAL_SECONDS: u64 = 60;
 const MAX_CONCURRENT_SNMP: usize = 5;
 const SERIAL_RETRY_INTERVAL: Duration = Duration::from_secs(15 * 60);
+const OFFLINE_RETRY_INTERVAL: Duration = Duration::from_secs(15);
 
 /// In-memory readings shared by SNMP monitoring and analytics.
 /// This cache does not write to or change the database.
@@ -43,6 +44,16 @@ impl SharedPrinterReadings {
     fn mark_serial_attempt(&self, machine_id: i64) {
         self.serial_attempts.write().unwrap_or_else(|error| error.into_inner())
             .insert(machine_id, Instant::now());
+    }
+
+    fn should_ping_printer(&self, machine_id: i64) -> bool {
+        self.entries.read().unwrap_or_else(|error| error.into_inner())
+            .get(&machine_id)
+            .map(|reading| {
+                reading.online != Some(false)
+                    || reading.checked_at.elapsed() >= OFFLINE_RETRY_INTERVAL
+            })
+            .unwrap_or(true)
     }
 
     fn publish_ping(&self, machine_id: i64, online: Option<bool>) {
@@ -210,6 +221,20 @@ async fn poll_cycle_inner(
     if read_counter || read_toner || read_trays || read_errors {
         let mut ping_workers = JoinSet::new();
         for target in targets {
+            if !readings.should_ping_printer(target.id) {
+                let previous = snapshot.read().await.printers.iter()
+                    .find(|item| item.machine_id == target.id)
+                    .cloned()
+                    .unwrap_or_else(|| PrinterSnmpSnapshot {
+                        machine_id: target.id,
+                        name: target.name.clone(),
+                        info: None,
+                        error: Some("SNMP skipped: printer is offline; waiting for retry".to_string()),
+                        last_checked_at: Local::now().format("%Y-%m-%d %H:%M:%S").to_string(),
+                    });
+                printers.push(previous);
+                continue;
+            }
             let semaphore = semaphore.clone();
             ping_workers.spawn(async move {
                 let permit = semaphore.acquire_owned().await.map_err(|error| error.to_string())?;
