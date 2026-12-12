@@ -20,6 +20,7 @@ pub struct CachedPrinterReading {
     pub counter: Option<u64>,
     pub counter_checked: bool,
     checked_at: Instant,
+    ping_checked_at: Instant,
 }
 
 #[derive(Clone, Default)]
@@ -51,21 +52,21 @@ impl SharedPrinterReadings {
             .get(&machine_id)
             .map(|reading| {
                 reading.online != Some(false)
-                    || reading.checked_at.elapsed() >= OFFLINE_RETRY_INTERVAL
+                    || reading.ping_checked_at.elapsed() >= OFFLINE_RETRY_INTERVAL
             })
             .unwrap_or(true)
     }
 
     fn publish_ping(&self, machine_id: i64, online: Option<bool>) {
         self.entries.write().unwrap_or_else(|error| error.into_inner()).insert(machine_id, CachedPrinterReading {
-            online, counter: None, counter_checked: online != Some(true), checked_at: Instant::now(),
+            online, counter: None, counter_checked: online != Some(true), checked_at: Instant::now(), ping_checked_at: Instant::now(),
         });
     }
 
     fn publish_counter(&self, machine_id: i64, counter: Option<u64>) {
         let mut entries = self.entries.write().unwrap_or_else(|error| error.into_inner());
         let reading = entries.entry(machine_id).or_insert(CachedPrinterReading {
-            online: Some(true), counter: None, counter_checked: false, checked_at: Instant::now(),
+            online: Some(true), counter: None, counter_checked: false, checked_at: Instant::now(), ping_checked_at: Instant::now(),
         });
         reading.online = Some(true);
         reading.counter = counter;
@@ -78,7 +79,7 @@ impl SharedPrinterReadings {
         self.entries.read().unwrap_or_else(|error| error.into_inner())
             .iter()
             .filter_map(|(machine_id, reading)| {
-                if reading.checked_at.elapsed() <= max_age {
+                if reading.ping_checked_at.elapsed() <= max_age {
                     reading.online.map(|online| (*machine_id, online))
                 } else {
                     None
