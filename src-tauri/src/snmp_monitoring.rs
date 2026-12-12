@@ -623,6 +623,35 @@ pub async fn start(paths: store::DatabasePaths, state: &SnmpMonitoringState, rea
     Ok(())
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn snmp_failures_are_tracked_without_changing_ping_reachability() {
+        let readings = SharedPrinterReadings::default();
+        readings.publish_ping(1, Some(true));
+
+        readings.publish_snmp_result(1, false);
+        let first = readings.entries.read().unwrap().get(&1).copied().unwrap();
+        assert_eq!(first.online, Some(true));
+        assert_eq!(first.snmp_reachable, Some(false));
+        assert_eq!(first.snmp_failures, 1);
+
+        readings.publish_snmp_result(1, false);
+        let second = readings.entries.read().unwrap().get(&1).copied().unwrap();
+        assert_eq!(second.online, Some(true));
+        assert_eq!(second.snmp_failures, 2);
+
+        readings.publish_snmp_result(1, true);
+        let recovered = readings.entries.read().unwrap().get(&1).copied().unwrap();
+        assert_eq!(recovered.online, Some(true));
+        assert_eq!(recovered.snmp_reachable, Some(true));
+        assert_eq!(recovered.snmp_failures, 0);
+        assert!(recovered.snmp_checked_at.is_some());
+    }
+}
+
 pub async fn stop(state: &SnmpMonitoringState) -> Result<(), String> {
     if let Some(task) = state.task.lock().await.take() {
         task.abort();
