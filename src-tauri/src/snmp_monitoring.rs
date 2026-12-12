@@ -75,6 +75,27 @@ impl SharedPrinterReadings {
         reading.ping_checked_at = now;
     }
 
+    fn should_poll_snmp(&self, machine_id: i64) -> bool {
+        self.entries.read().unwrap_or_else(|error| error.into_inner())
+            .get(&machine_id)
+            .map(|reading| {
+                if reading.snmp_failures == 0 {
+                    return true;
+                }
+                let cooldown_seconds = match reading.snmp_failures {
+                    1 => 60,
+                    2 => 120,
+                    3 => 240,
+                    4 => 480,
+                    _ => 900,
+                };
+                reading.snmp_checked_at
+                    .map(|checked_at| checked_at.elapsed() >= Duration::from_secs(cooldown_seconds))
+                    .unwrap_or(true)
+            })
+            .unwrap_or(true)
+    }
+
     fn publish_snmp_result(&self, machine_id: i64, reachable: bool) {
         let mut entries = self.entries.write().unwrap_or_else(|error| error.into_inner());
         let now = Instant::now();
@@ -326,6 +347,27 @@ async fn poll_cycle_inner(
             }
         }
     }
+
+    // Keep ping checks independent, but back off SNMP work after repeated agent failures.
+    let mut snmp_targets = Vec::new();
+    for target in online_targets {
+        if readings.should_poll_snmp(target.id) {
+            snmp_targets.push(target);
+        } else {
+            let previous = snapshot.read().await.printers.iter()
+                .find(|item| item.machine_id == target.id)
+                .cloned()
+                .unwrap_or_else(|| PrinterSnmpSnapshot {
+                    machine_id: target.id,
+                    name: target.name.clone(),
+                    info: None,
+                    error: Some("SNMP polling paused during failure cooldown; ping remains active".to_string()),
+                    last_checked_at: Local::now().format("%Y-%m-%d %H:%M:%S").to_string(),
+                });
+            printers.push(previous);
+        }
+    }
+    let online_targets = snmp_targets;
 
     // PHASE 2 - Read and publish each online printer's counter immediately.
     let mut counters = std::collections::HashMap::<i64, Option<u64>>::new();
@@ -626,6 +668,24 @@ pub async fn start(paths: store::DatabasePaths, state: &SnmpMonitoringState, rea
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn snmp_failure_cooldown_skips_snmp_without_affecting_ping() {
+        let readings = SharedPrinterReadings::default();
+        readings.publish_ping(7, Some(true));
+        assert!(readings.should_poll_snmp(7));
+
+        readings.publish_snmp_result(7, false);
+        assert!(!readings.should_poll_snmp(7));
+
+        let cached = readings.entries.read().unwrap().get(&7).copied().unwrap();
+        assert_eq!(cached.online, Some(true));
+        assert_eq!(cached.snmp_failures, 1);
+
+        readings.publish_snmp_result(7, true);
+        assert!(readings.should_poll_snmp(7));
+        assert_eq!(readings.entries.read().unwrap().get(&7).unwrap().snmp_failures, 0);
+    }
 
     #[test]
     fn snmp_failures_are_tracked_without_changing_ping_reachability() {
