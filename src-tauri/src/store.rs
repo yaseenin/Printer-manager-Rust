@@ -171,6 +171,72 @@ fn latest_counter(conn: &Connection, machine_id: i64) -> Result<Value, String> {
     })
 }
 
+// Optional one-time comparison on the user's live database.
+// Enable with PRINTER_MANAGER_BENCHMARK_SQL=1; this is read-only and does not
+// change which production query is used.
+fn benchmark_daily_baseline_queries(
+    conn: &Connection,
+    machine_ids: &[i64],
+    start_timestamp: &str,
+) {
+    static BENCHMARKED: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+    if std::env::var_os("PRINTER_MANAGER_BENCHMARK_SQL").is_none() {
+        return;
+    }
+    BENCHMARKED.get_or_init(|| {
+        let global_started = std::time::Instant::now();
+        let global_result = (|| -> rusqlite::Result<usize> {
+            let mut stmt = conn.prepare(
+                "SELECT machine_id, MAX(total_impressions) FROM machine_counters
+                 WHERE timestamp < ?1 GROUP BY machine_id"
+            )?;
+            let rows = stmt.query_map([start_timestamp], |row| row.get::<_, i64>(0))?;
+            let mut count = 0;
+            for row in rows { let _ = row?; count += 1; }
+            Ok(count)
+        })();
+        let global_ms = global_started.elapsed().as_millis();
+
+        let indexed_started = std::time::Instant::now();
+        let indexed_result = (|| -> rusqlite::Result<usize> {
+            let mut stmt = conn.prepare(
+                "SELECT MAX(total_impressions) FROM machine_counters
+                 WHERE machine_id=?1 AND timestamp < ?2"
+            )?;
+            let mut count = 0;
+            for machine_id in machine_ids {
+                let _: Option<i64> = stmt.query_row(
+                    rusqlite::params![machine_id, start_timestamp],
+                    |row| row.get(0),
+                )?;
+                count += 1;
+            }
+            Ok(count)
+        })();
+        let indexed_ms = indexed_started.elapsed().as_millis();
+
+        let global_plan = conn.prepare(
+            "EXPLAIN QUERY PLAN SELECT machine_id, MAX(total_impressions)
+             FROM machine_counters WHERE timestamp < ?1 GROUP BY machine_id"
+        ).and_then(|mut stmt| {
+            let rows = stmt.query_map([start_timestamp], |row| row.get::<_, String>(3))?;
+            rows.collect::<rusqlite::Result<Vec<_>>>()
+        });
+        let indexed_plan = conn.prepare(
+            "EXPLAIN QUERY PLAN SELECT MAX(total_impressions) FROM machine_counters
+             WHERE machine_id=?1 AND timestamp < ?2"
+        ).and_then(|mut stmt| {
+            let rows = stmt.query_map(rusqlite::params![machine_ids.first().copied().unwrap_or_default(), start_timestamp], |row| row.get::<_, String>(3))?;
+            rows.collect::<rusqlite::Result<Vec<_>>>()
+        });
+
+        crate::performance_logging::record(format!(
+            "sql_baseline_benchmark printers={} global_scan_ms={} global_rows={:?} indexed_per_printer_ms={} indexed_queries={:?} global_plan={:?} indexed_plan={:?}",
+            machine_ids.len(), global_ms, global_result, indexed_ms, indexed_result, global_plan, indexed_plan
+        ));
+    });
+}
+
 // Batch the same daily-counter calculation for all active printers. This keeps
 // the legacy result semantics while avoiding two full counter-history queries
 // per printer. Read-only: no database objects or records are changed.
@@ -184,6 +250,7 @@ fn daily_rows_for_machines(
     let tomorrow = today + Duration::days(1);
     let start_timestamp = start.and_hms_opt(0, 0, 0).unwrap().format("%Y-%m-%d %H:%M:%S").to_string();
     let end_timestamp = tomorrow.and_hms_opt(0, 0, 0).unwrap().format("%Y-%m-%d %H:%M:%S").to_string();
+    benchmark_daily_baseline_queries(conn, machine_ids, &start_timestamp);
     let mut maxima = std::collections::HashMap::<i64, std::collections::HashMap<String, i64>>::new();
     let range_query_started = std::time::Instant::now();
     {
