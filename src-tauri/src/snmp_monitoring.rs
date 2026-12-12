@@ -21,6 +21,9 @@ pub struct CachedPrinterReading {
     pub counter_checked: bool,
     checked_at: Instant,
     ping_checked_at: Instant,
+    pub snmp_reachable: Option<bool>,
+    pub snmp_failures: u32,
+    pub snmp_checked_at: Option<Instant>,
 }
 
 #[derive(Clone, Default)]
@@ -58,15 +61,38 @@ impl SharedPrinterReadings {
     }
 
     fn publish_ping(&self, machine_id: i64, online: Option<bool>) {
-        self.entries.write().unwrap_or_else(|error| error.into_inner()).insert(machine_id, CachedPrinterReading {
-            online, counter: None, counter_checked: online != Some(true), checked_at: Instant::now(), ping_checked_at: Instant::now(),
+        let mut entries = self.entries.write().unwrap_or_else(|error| error.into_inner());
+        let now = Instant::now();
+        let reading = entries.entry(machine_id).or_insert(CachedPrinterReading {
+            online: None, counter: None, counter_checked: false,
+            checked_at: now, ping_checked_at: now,
+            snmp_reachable: None, snmp_failures: 0, snmp_checked_at: None,
         });
+        reading.online = online;
+        reading.counter = None;
+        reading.counter_checked = online != Some(true);
+        reading.checked_at = now;
+        reading.ping_checked_at = now;
+    }
+
+    fn publish_snmp_result(&self, machine_id: i64, reachable: bool) {
+        let mut entries = self.entries.write().unwrap_or_else(|error| error.into_inner());
+        let now = Instant::now();
+        let reading = entries.entry(machine_id).or_insert(CachedPrinterReading {
+            online: Some(true), counter: None, counter_checked: false,
+            checked_at: now, ping_checked_at: now,
+            snmp_reachable: None, snmp_failures: 0, snmp_checked_at: None,
+        });
+        reading.snmp_reachable = Some(reachable);
+        reading.snmp_failures = if reachable { 0 } else { reading.snmp_failures.saturating_add(1) };
+        reading.snmp_checked_at = Some(now);
     }
 
     fn publish_counter(&self, machine_id: i64, counter: Option<u64>) {
         let mut entries = self.entries.write().unwrap_or_else(|error| error.into_inner());
         let reading = entries.entry(machine_id).or_insert(CachedPrinterReading {
             online: Some(true), counter: None, counter_checked: false, checked_at: Instant::now(), ping_checked_at: Instant::now(),
+            snmp_reachable: None, snmp_failures: 0, snmp_checked_at: None,
         });
         reading.online = Some(true);
         reading.counter = counter;
@@ -456,7 +482,7 @@ async fn poll_cycle_inner(
                     info.alerts = alerts;
                     info.errors = errors;
                 }
-                if read_counter {
+                if read_counter || read_toner || read_trays || read_errors {
                     info.snmp_reachable = snmp_data_found || snmp::probe_snmp_reachable(&ip)?;
                 }
                 Ok::<_, String>(info)
@@ -472,6 +498,7 @@ async fn poll_cycle_inner(
     while let Some(result) = detail_workers.join_next().await {
         match result {
             Ok(Ok((target, Ok(info)))) => {
+                readings.publish_snmp_result(target.id, info.snmp_reachable);
                 let printer = PrinterSnmpSnapshot {
                     machine_id: target.id, name: target.name, info: Some(info),
                     error: None, last_checked_at: Local::now().format("%Y-%m-%d %H:%M:%S").to_string(),
@@ -480,6 +507,7 @@ async fn poll_cycle_inner(
                 printers.push(printer);
             }
             Ok(Ok((target, Err(error)))) => {
+                readings.publish_snmp_result(target.id, false);
                 let previous_info = snapshot.read().await.printers.iter()
                     .find(|item| item.machine_id == target.id)
                     .and_then(|item| item.info.clone());
