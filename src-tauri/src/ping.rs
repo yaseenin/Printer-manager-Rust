@@ -13,15 +13,33 @@ pub struct PingResult {
     pub method: String,
 }
 
-/// Matches the legacy monitor's reachability order: test the printer's TCP/9100
-/// port first, then fall back to the operating system ping command.
+/// Check TCP/9100 and the operating system ping concurrently. Either successful
+/// probe is sufficient to consider the printer reachable.
 pub fn check_printer(ip: &str) -> Result<PingResult, String> {
     let address: IpAddr = ip
         .parse()
         .map_err(|_| format!("Invalid printer IP address: {ip}"))?;
 
+    let ping_address = address.to_string();
+    let ping_worker = std::thread::spawn(move || {
+        if cfg!(windows) {
+            Command::new("ping")
+                .args(["-n", "1", "-w", "500", &ping_address])
+                .output()
+        } else {
+            Command::new("ping")
+                .args(["-c", "1", "-W", "1", &ping_address])
+                .output()
+        }
+    });
+
     let socket = SocketAddr::new(address, PRINTER_PORT);
-    if TcpStream::connect_timeout(&socket, CONNECT_TIMEOUT).is_ok() {
+    let tcp_online = TcpStream::connect_timeout(&socket, CONNECT_TIMEOUT).is_ok();
+    let ping_output = ping_worker
+        .join()
+        .map_err(|_| format!("System ping worker panicked for {ip}"))?;
+
+    if tcp_online {
         return Ok(PingResult {
             ip: ip.to_string(),
             online: true,
@@ -29,17 +47,7 @@ pub fn check_printer(ip: &str) -> Result<PingResult, String> {
         });
     }
 
-    let output = if cfg!(windows) {
-        Command::new("ping")
-            .args(["-n", "1", "-w", "500", &address.to_string()])
-            .output()
-    } else {
-        Command::new("ping")
-            .args(["-c", "1", "-W", "1", &address.to_string()])
-            .output()
-    };
-
-    match output {
+    match ping_output {
         Ok(output) => Ok(PingResult {
             ip: ip.to_string(),
             online: output.status.success(),
