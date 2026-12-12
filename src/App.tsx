@@ -227,7 +227,9 @@ export default function App() {
   if(monitoringPaused)return;
   let active=true;
   let dashboardRefreshInProgress=false;
+  let dashboardDailyRefreshInProgress=false;
   let lastDashboardRefresh=0;
+  let lastDashboardDailyRefresh=Date.now();
   let unlisten:(()=>void)|undefined;
   void listen<{running:boolean;interval_seconds:number;counter_updated?:boolean;printer_count:number;last_cycle_at?:string;updated_at?:string;last_error?:string;printers:SnmpItem[]}>("snmp-cycle-complete",async(event)=>{
    if(!active)return;
@@ -238,12 +240,20 @@ export default function App() {
    dashboardRefreshInProgress=true;
    lastDashboardRefresh=now;
    try{
-    const [updatedPrinters,updatedDashboardDaily]=await Promise.all([invoke<Printer[]>("get_machine_list"),invoke<Daily>("get_analytics_daily",{days:dashboardDays})]);
+    const updatedPrinters=await invoke<Printer[]>("get_machine_list");
     if(!active)return;
     const online=updatedPrinters.filter(printer=>printer.online).length;
-    setDashboard({total_machines:updatedPrinters.length,online,offline:updatedPrinters.length-online,today_prints:updatedDashboardDaily.data[updatedDashboardDaily.data.length-1]?.clicks??0,last_sync:new Date().toLocaleString()});
+    const todayPrints=updatedPrinters.reduce((total,printer)=>total+printer.today,0);
+    setDashboard({total_machines:updatedPrinters.length,online,offline:updatedPrinters.length-online,today_prints:todayPrints,last_sync:new Date().toLocaleString()});
     setPrinters(updatedPrinters);
-    setDashboardDaily(updatedDashboardDaily);
+    if(!dashboardDailyRefreshInProgress&&now-lastDashboardDailyRefresh>=300000){
+     dashboardDailyRefreshInProgress=true;
+     lastDashboardDailyRefresh=now;
+     void invoke<Daily>("get_analytics_daily",{days:dashboardDays})
+      .then(updatedDashboardDaily=>{if(active)setDashboardDaily(updatedDashboardDaily);})
+      .catch(e=>{if(active){setError(String(e));lastDashboardDailyRefresh=0;}})
+      .finally(()=>{dashboardDailyRefreshInProgress=false;});
+    }
    }catch(e){if(active)setError(String(e));}
    finally{dashboardRefreshInProgress=false;}
   }).then(fn=>{if(active)unlisten=fn;else fn();});
