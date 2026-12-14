@@ -138,6 +138,7 @@ export default function App() {
  const [consumableLayout,setConsumableLayout]=useState<"cards"|"table">("cards");
  const [consumableActionBusy,setConsumableActionBusy]=useState<string|null>(null);
  const refreshInProgress=useRef(false);
+ const dashboardCounterBaseline=useRef<Record<number,number>>({});
  const refresh=useCallback(async()=>{
   if(refreshInProgress.current)return;
   refreshInProgress.current=true;
@@ -156,7 +157,7 @@ export default function App() {
    ]);
    const [p,da,h,lv,pk,cs,lg,ds,en,sm,dd]=tasks;
    const failures:string[]=[];
-   if(p.status==="fulfilled") setPrinters(p.value); else failures.push(String(p.reason));
+   if(p.status==="fulfilled"){setPrinters(p.value);for(const printer of p.value){if(printer.current_counter)dashboardCounterBaseline.current[printer.id]=printer.current_counter.total_impressions;}} else failures.push(String(p.reason));
    if(da.status==="fulfilled") setDaily(da.value); else failures.push(String(da.reason));
    if(h.status==="fulfilled") setHeatmap(h.value); else failures.push(String(h.reason));
    if(lv.status==="fulfilled") setLive(lv.value); else failures.push(String(lv.reason));
@@ -235,6 +236,24 @@ export default function App() {
    if(!active)return;
    setSnmpState(event.payload);
    if(!event.payload.counter_updated)return;
+   const todayDate=dateOffset(0);
+   let todayDelta=0;
+   for(const item of event.payload.printers){
+    const counter=item.info?.total_impressions;
+    if(counter===undefined||counter===null)continue;
+    const previous=dashboardCounterBaseline.current[item.machine_id];
+    dashboardCounterBaseline.current[item.machine_id]=counter;
+    if(previous!==undefined&&counter>previous)todayDelta+=counter-previous;
+   }
+   if(todayDelta>0){
+    setDashboardDaily(current=>{
+     if(!current)return current;
+     const existing=current.data.find(item=>item.date===todayDate);
+     if(existing)return {...current,data:current.data.map(item=>item.date===todayDate?{...item,clicks:item.clicks+todayDelta}:item)};
+     return {...current,data:[...current.data,{date:todayDate,clicks:todayDelta}].sort((a,b)=>a.date.localeCompare(b.date))};
+    });
+    setDashboard(current=>current?{...current,today_prints:current.today_prints+todayDelta}:current);
+   }
    const now=Date.now();
    if(dashboardRefreshInProgress||now-lastDashboardRefresh<10000)return;
    dashboardRefreshInProgress=true;
