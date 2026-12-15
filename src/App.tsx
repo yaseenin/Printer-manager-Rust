@@ -39,6 +39,7 @@ const sections:Section[]=["Overview","Printers","Analytics","Reports","Consumabl
 const n=(v?:number)=>v===undefined||v===null?"—":v.toLocaleString();
 const today=()=>new Date().toISOString().slice(0,10);
 const dateOffset=(days:number)=>{const d=new Date();d.setDate(d.getDate()-days);return [d.getFullYear(),String(d.getMonth()+1).padStart(2,"0"),String(d.getDate()).padStart(2,"0")].join("-")};
+const withTodayTotal=(value:Daily,total:number):Daily=>{const date=dateOffset(0);return {...value,data:value.data.some(item=>item.date===date)?value.data.map(item=>item.date===date?{...item,clicks:total}:item):[...value.data,{date,clicks:total}].sort((a,b)=>a.date.localeCompare(b.date))};};
 const shiftDate=(value:string,days:number)=>{const [year,month,day]=value.split("-").map(Number);const d=new Date(year,month-1,day);d.setDate(d.getDate()+days);return [d.getFullYear(),String(d.getMonth()+1).padStart(2,"0"),String(d.getDate()).padStart(2,"0")].join("-")};
 function csvDownload(filename:string, rows:string[][]) {
   const csv=rows.map(row=>row.map(value=>'"'+String(value??"").replaceAll('"','""')+'"').join(",")).join("\r\n");
@@ -167,10 +168,10 @@ export default function App() {
    if(ds.status==="fulfilled") setDb(ds.value); else failures.push(String(ds.reason));
    if(en.status==="fulfilled") setEngine(en.value); else failures.push(String(en.reason));
    if(sm.status==="fulfilled") setSnmpState(sm.value); else failures.push(String(sm.reason));
-   if(dd.status==="fulfilled") setDashboardDaily(dd.value); else failures.push(String(dd.reason));
+   if(dd.status==="fulfilled") setDashboardDaily(p.status==="fulfilled"?withTodayTotal(dd.value,p.value.reduce((total,printer)=>total+printer.today,0)):dd.value); else failures.push(String(dd.reason));
    if(p.status==="fulfilled"&&dd.status==="fulfilled"){
     const online=p.value.filter(printer=>printer.online).length;
-    setDashboard({total_machines:p.value.length,online,offline:p.value.length-online,today_prints:dd.value.data[dd.value.data.length-1]?.clicks??0,last_sync:new Date().toLocaleString()});
+    setDashboard({total_machines:p.value.length,online,offline:p.value.length-online,today_prints:p.value.reduce((total,printer)=>total+printer.today,0),last_sync:new Date().toLocaleString()});
    }
    if(failures.length) setError(failures.join(" · "));
   }finally{
@@ -264,12 +265,13 @@ export default function App() {
     const online=updatedPrinters.filter(printer=>printer.online).length;
     const todayPrints=updatedPrinters.reduce((total,printer)=>total+printer.today,0);
     setDashboard({total_machines:updatedPrinters.length,online,offline:updatedPrinters.length-online,today_prints:todayPrints,last_sync:new Date().toLocaleString()});
+    setDashboardDaily(current=>current?withTodayTotal(current,todayPrints):current);
     setPrinters(updatedPrinters);
     if(!dashboardDailyRefreshInProgress&&now-lastDashboardDailyRefresh>=300000){
      dashboardDailyRefreshInProgress=true;
      lastDashboardDailyRefresh=now;
      void invoke<Daily>("get_analytics_daily",{days:dashboardDays})
-      .then(updatedDashboardDaily=>{if(active)setDashboardDaily(updatedDashboardDaily);})
+      .then(updatedDashboardDaily=>{if(active)setDashboardDaily(withTodayTotal(updatedDashboardDaily,todayPrints));})
       .catch(e=>{if(active){setError(String(e));lastDashboardDailyRefresh=0;}})
       .finally(()=>{dashboardDailyRefreshInProgress=false;});
     }
