@@ -11,6 +11,7 @@ type SnmpItem = { machine_id:number; name:string; info?:SnmpInfo; error?:string;
 type Printer = { id:number; name:string; ip:string; brand?:string; model?:string; icon?:string|null; online:boolean; today:number; yesterday:number; current_counter?:{timestamp:string;total_impressions:number}; serial?:string; last_online?:string; snmp?:SnmpInfo };
 type Dashboard = { total_machines:number; online:number; offline:number; today_prints:number; last_sync:string };
 type Daily = { range_days:number; data:{date:string;clicks:number}[] };
+type DashboardRefreshData = { printers:Printer[]; daily:Daily };
 type AnalyticsReport = {
  total:number; previous_total:number; business_hours_utilization:number; insights:string[];
  daily:{date:string;clicks:number}[];
@@ -40,6 +41,7 @@ const n=(v?:number)=>v===undefined||v===null?"—":v.toLocaleString();
 const today=()=>new Date().toISOString().slice(0,10);
 const dateOffset=(days:number)=>{const d=new Date();d.setDate(d.getDate()-days);return [d.getFullYear(),String(d.getMonth()+1).padStart(2,"0"),String(d.getDate()).padStart(2,"0")].join("-")};
 const withTodayTotal=(value:Daily,total:number):Daily=>{const date=dateOffset(0);return {...value,data:value.data.some(item=>item.date===date)?value.data.map(item=>item.date===date?{...item,clicks:total}:item):[...value.data,{date,clicks:total}].sort((a,b)=>a.date.localeCompare(b.date))};};
+const dailyForRange=(value:Daily,days:number):Daily=>({...value,range_days:days,data:value.data.filter(item=>item.date>=dateOffset(days-1))});
 const shiftDate=(value:string,days:number)=>{const [year,month,day]=value.split("-").map(Number);const d=new Date(year,month-1,day);d.setDate(d.getDate()+days);return [d.getFullYear(),String(d.getMonth()+1).padStart(2,"0"),String(d.getDate()).padStart(2,"0")].join("-")};
 function csvDownload(filename:string, rows:string[][]) {
   const csv=rows.map(row=>row.map(value=>'"'+String(value??"").replaceAll('"','""')+'"').join(",")).join("\r\n");
@@ -145,21 +147,26 @@ export default function App() {
   refreshInProgress.current=true;
   setBusy(true); setError("");
   try{
-   const dailyTask=invoke<Daily>("get_analytics_daily",{days:range});
-   const dashboardDailyTask=range===dashboardDays?dailyTask:invoke<Daily>("get_analytics_daily",{days:dashboardDays});
    const tasks=await Promise.allSettled([
-    invoke<Printer[]>("get_machine_list"),dailyTask,
+    invoke<DashboardRefreshData>("get_dashboard_refresh_data",{days:Math.max(range,dashboardDays)}),
     invoke<{days:string[];slots:number[][]}>("get_analytics_heatmap",{days:range}),invoke<Record<string,number>>("get_analytics_live"),
     invoke<{hour:number|null;clicks:number}>("get_analytics_peak"),
     invoke<Consumable[]>("get_consumables_data"),invoke<ConsumableLog[]>("get_consumable_logs"),
     invoke<DbStatus>("get_database_paths"),invoke<Engine>("get_engine_status"),
-    invoke<{running:boolean;interval_seconds:number;counter_updated?:boolean;printer_count:number;last_cycle_at?:string;updated_at?:string;last_error?:string;printers:SnmpItem[]}>("get_snmp_monitoring_status"),
-    dashboardDailyTask
+    invoke<{running:boolean;interval_seconds:number;counter_updated?:boolean;printer_count:number;last_cycle_at?:string;updated_at?:string;last_error?:string;printers:SnmpItem[]}>("get_snmp_monitoring_status")
    ]);
-   const [p,da,h,lv,pk,cs,lg,ds,en,sm,dd]=tasks;
+   const [refreshData,h,lv,pk,cs,lg,ds,en,sm]=tasks;
    const failures:string[]=[];
-   if(p.status==="fulfilled"){setPrinters(p.value);for(const printer of p.value){if(printer.current_counter)dashboardCounterBaseline.current[printer.id]=printer.current_counter.total_impressions;}} else failures.push(String(p.reason));
-   if(da.status==="fulfilled") setDaily(da.value); else failures.push(String(da.reason));
+   if(refreshData.status==="fulfilled"){
+    const {printers,daily:dailyData}=refreshData.value;
+    const todayPrints=printers.reduce((total,printer)=>total+printer.today,0);
+    setPrinters(printers);
+    for(const printer of printers){if(printer.current_counter)dashboardCounterBaseline.current[printer.id]=printer.current_counter.total_impressions;}
+    setDaily(dailyForRange(dailyData,range));
+    setDashboardDaily(withTodayTotal(dailyForRange(dailyData,dashboardDays),todayPrints));
+    const online=printers.filter(printer=>printer.online).length;
+    setDashboard({total_machines:printers.length,online,offline:printers.length-online,today_prints:todayPrints,last_sync:new Date().toLocaleString()});
+   } else failures.push(String(refreshData.reason));
    if(h.status==="fulfilled") setHeatmap(h.value); else failures.push(String(h.reason));
    if(lv.status==="fulfilled") setLive(lv.value); else failures.push(String(lv.reason));
    if(pk.status==="fulfilled") setPeak(pk.value); else failures.push(String(pk.reason));
@@ -168,11 +175,6 @@ export default function App() {
    if(ds.status==="fulfilled") setDb(ds.value); else failures.push(String(ds.reason));
    if(en.status==="fulfilled") setEngine(en.value); else failures.push(String(en.reason));
    if(sm.status==="fulfilled") setSnmpState(sm.value); else failures.push(String(sm.reason));
-   if(dd.status==="fulfilled") setDashboardDaily(p.status==="fulfilled"?withTodayTotal(dd.value,p.value.reduce((total,printer)=>total+printer.today,0)):dd.value); else failures.push(String(dd.reason));
-   if(p.status==="fulfilled"&&dd.status==="fulfilled"){
-    const online=p.value.filter(printer=>printer.online).length;
-    setDashboard({total_machines:p.value.length,online,offline:p.value.length-online,today_prints:p.value.reduce((total,printer)=>total+printer.today,0),last_sync:new Date().toLocaleString()});
-   }
    if(failures.length) setError(failures.join(" · "));
   }finally{
    refreshInProgress.current=false;
@@ -229,9 +231,7 @@ export default function App() {
   if(monitoringPaused)return;
   let active=true;
   let dashboardRefreshInProgress=false;
-  let dashboardDailyRefreshInProgress=false;
   let lastDashboardRefresh=0;
-  let lastDashboardDailyRefresh=Date.now();
   let unlisten:(()=>void)|undefined;
   void listen<{running:boolean;interval_seconds:number;counter_updated?:boolean;printer_count:number;last_cycle_at?:string;updated_at?:string;last_error?:string;printers:SnmpItem[]}>("snmp-cycle-complete",async(event)=>{
    if(!active)return;
@@ -260,21 +260,14 @@ export default function App() {
    dashboardRefreshInProgress=true;
    lastDashboardRefresh=now;
    try{
-    const updatedPrinters=await invoke<Printer[]>("get_machine_list");
+    const refreshData=await invoke<DashboardRefreshData>("get_dashboard_refresh_data",{days:dashboardDays});
+    const updatedPrinters=refreshData.printers;
     if(!active)return;
     const online=updatedPrinters.filter(printer=>printer.online).length;
     const todayPrints=updatedPrinters.reduce((total,printer)=>total+printer.today,0);
     setDashboard({total_machines:updatedPrinters.length,online,offline:updatedPrinters.length-online,today_prints:todayPrints,last_sync:new Date().toLocaleString()});
-    setDashboardDaily(current=>current?withTodayTotal(current,todayPrints):current);
+    setDashboardDaily(withTodayTotal(dailyForRange(refreshData.daily,dashboardDays),todayPrints));
     setPrinters(updatedPrinters);
-    if(!dashboardDailyRefreshInProgress&&now-lastDashboardDailyRefresh>=300000){
-     dashboardDailyRefreshInProgress=true;
-     lastDashboardDailyRefresh=now;
-     void invoke<Daily>("get_analytics_daily",{days:dashboardDays})
-      .then(updatedDashboardDaily=>{if(active)setDashboardDaily(withTodayTotal(updatedDashboardDaily,todayPrints));})
-      .catch(e=>{if(active){setError(String(e));lastDashboardDailyRefresh=0;}})
-      .finally(()=>{dashboardDailyRefreshInProgress=false;});
-    }
    }catch(e){if(active)setError(String(e));}
    finally{dashboardRefreshInProgress=false;}
   }).then(fn=>{if(active)unlisten=fn;else fn();});

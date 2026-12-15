@@ -263,6 +263,32 @@ async fn get_machine_list(
     result
 }
 #[tauri::command]
+async fn get_dashboard_refresh_data(
+    days: i64,
+    databases: tauri::State<'_, store::DatabasePaths>,
+    readings: tauri::State<'_, snmp_monitoring::SharedPrinterReadings>,
+) -> Result<serde_json::Value, String> {
+    if !(1..=365).contains(&days) {
+        return Err("Analytics range must be between 1 and 365 days".into());
+    }
+    let started = std::time::Instant::now();
+    let paths = databases.inner().clone();
+    let cached_online = readings
+        .inner()
+        .cached_online_statuses(std::time::Duration::from_secs(10));
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        store::machine_list_and_analytics_daily(&paths, &cached_online, days)
+    })
+    .await
+    .map_err(|error| error.to_string())?;
+    performance_logging::record(format!(
+        "dashboard_query name=dashboard_refresh days={} duration_ms={}",
+        days,
+        started.elapsed().as_millis()
+    ));
+    result
+}
+#[tauri::command]
 async fn add_printer(
     name: String,
     ip: String,
@@ -660,6 +686,7 @@ pub fn run() {
             set_monitoring_paused,
             get_dashboard_data,
             get_machine_list,
+            get_dashboard_refresh_data,
             add_printer,
             update_printer,
             deactivate_printer,

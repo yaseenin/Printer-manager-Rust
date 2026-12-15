@@ -274,10 +274,13 @@ fn daily_rows_for_machines(
     let mut baselines = std::collections::HashMap::<i64, i64>::new();
     let baseline_query_started = std::time::Instant::now();
     {
+        let baseline_prepare_started = std::time::Instant::now();
         let mut stmt = conn.prepare(
             "SELECT machine_id, MAX(total_impressions) FROM machine_counters
              WHERE timestamp < ?1 GROUP BY machine_id"
         ).map_err(|error| error.to_string())?;
+        let baseline_prepare_ms = baseline_prepare_started.elapsed().as_millis();
+        let baseline_iterate_started = std::time::Instant::now();
         let rows = stmt.query_map([start_timestamp], |row| {
             Ok((row.get::<_, i64>(0)?, row.get::<_, Option<i64>>(1)?.unwrap_or(0)))
         }).map_err(|error| error.to_string())?;
@@ -285,11 +288,15 @@ fn daily_rows_for_machines(
             let (machine_id, baseline) = row.map_err(|error| error.to_string())?;
             baselines.insert(machine_id, baseline);
         }
+        crate::performance_logging::record(format!(
+            "dashboard_stage name=daily_rows_baseline_scan days={} duration_ms={} prepare_ms={} iterate_ms={} machines={}",
+            days,
+            baseline_query_started.elapsed().as_millis(),
+            baseline_prepare_ms,
+            baseline_iterate_started.elapsed().as_millis(),
+            baselines.len()
+        ));
     }
-    crate::performance_logging::record(format!(
-        "dashboard_stage name=daily_rows_baseline_scan days={} duration_ms={}",
-        days, baseline_query_started.elapsed().as_millis()
-    ));
     let mut result = std::collections::HashMap::with_capacity(machine_ids.len());
     for machine_id in machine_ids {
         let machine_maxima = maxima.remove(machine_id).unwrap_or_default();
@@ -369,7 +376,33 @@ pub fn machine_list_with_online_cache(
     paths: &DatabasePaths,
     cached_online: &std::collections::HashMap<i64, bool>,
 ) -> Result<Value, String> {
+    let (printers, _) = machine_list_and_daily(paths, cached_online, 30)?;
+    Ok(printers)
+}
+
+pub fn machine_list_and_analytics_daily(
+    paths: &DatabasePaths,
+    cached_online: &std::collections::HashMap<i64, bool>,
+    days: i64,
+) -> Result<Value, String> {
+    if !(1..=365).contains(&days) {
+        return Err("Analytics range must be between 1 and 365 days".into());
+    }
+    let (printers, daily) = machine_list_and_daily(paths, cached_online, days)?;
+    Ok(json!({"printers":printers,"daily":daily}))
+}
+
+fn machine_list_and_daily(
+    paths: &DatabasePaths,
+    cached_online: &std::collections::HashMap<i64, bool>,
+    days: i64,
+) -> Result<(Value, Value), String> {
+    let database_open_started = std::time::Instant::now();
     let conn = open_read_only(&paths.primary)?;
+    crate::performance_logging::record(format!(
+        "dashboard_stage name=machine_list_database_open duration_ms={}",
+        database_open_started.elapsed().as_millis()
+    ));
     let mut output = Vec::new();
     let today = Local::now().date_naive().format("%Y-%m-%d").to_string();
     let machine_load_started = std::time::Instant::now();
@@ -379,7 +412,8 @@ pub fn machine_list_with_online_cache(
         machine_load_started.elapsed().as_millis()
     ));
     let machine_ids = active.iter().map(|machine| machine["id"].as_i64().unwrap_or_default()).collect::<Vec<_>>();
-    let daily = daily_rows_for_machines(&conn, &machine_ids, 30)?;
+    let daily = daily_rows_for_machines(&conn, &machine_ids, days)?;
+    let daily_analytics = daily_analytics_from_rows(&daily, days);
     let stale_machines = active.iter().filter(|machine| !cached_online.contains_key(&machine["id"].as_i64().unwrap_or_default())).cloned().collect::<Vec<_>>();
     let mut online_status = cached_online.clone();
     let ping_started = std::time::Instant::now();
@@ -423,7 +457,7 @@ pub fn machine_list_with_online_cache(
         "dashboard_stage name=machine_list_build_output duration_ms={}",
         build_output_started.elapsed().as_millis()
     ));
-    Ok(Value::Array(output))
+    Ok((Value::Array(output), daily_analytics))
 }
 
 pub fn reports(paths: &DatabasePaths) -> Result<Value, String> {
@@ -445,20 +479,28 @@ pub fn reports(paths: &DatabasePaths) -> Result<Value, String> {
 
 pub fn analytics_daily(paths: &DatabasePaths, days: i64) -> Result<Value, String> {
     let conn = open_read_only(&paths.primary)?;
-    let start = (Local::now().date_naive() - Duration::days(days - 1)).format("%Y-%m-%d").to_string();
-    let mut totals = std::collections::BTreeMap::<String, i64>::new();
     let machine_ids = machines(&conn)?.into_iter()
         .filter(|machine| machine["active"].as_i64().unwrap_or(1) != 0)
         .map(|machine| machine["id"].as_i64().unwrap_or_default())
         .collect::<Vec<_>>();
     let daily = daily_rows_for_machines(&conn, &machine_ids, days)?;
+    Ok(daily_analytics_from_rows(&daily, days))
+}
+
+fn daily_analytics_from_rows(
+    daily: &std::collections::HashMap<i64, Vec<(String, i64)>>,
+    days: i64,
+) -> Value {
+    let start = (Local::now().date_naive() - Duration::days(days.saturating_sub(1)))
+        .format("%Y-%m-%d").to_string();
+    let mut totals = std::collections::BTreeMap::<String, i64>::new();
     for rows in daily.values() {
         for (day, clicks) in rows {
             if day >= &start { *totals.entry(day.clone()).or_default() += *clicks; }
         }
     }
     let data = totals.into_iter().map(|(date, clicks)| json!({"date":date,"clicks":clicks})).collect::<Vec<_>>();
-    Ok(json!({"range_days":days,"data":data}))
+    json!({"range_days":days,"data":data})
 }
 
 pub fn analytics_heatmap(paths: &DatabasePaths, days: i64) -> Result<Value, String> {
@@ -1047,4 +1089,40 @@ pub fn active_printers(paths: &DatabasePaths) -> Result<Vec<ActivePrinter>, Stri
         id: row.get(0)?, name: row.get(1)?, ip: row.get(2)?,
     })).map_err(|error| error.to_string())?;
     rows.collect::<Result<Vec<_>, _>>().map_err(|error| error.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn daily_analytics_sums_printers_and_excludes_rows_before_range() {
+        let today = Local::now().date_naive();
+        let today_key = today.format("%Y-%m-%d").to_string();
+        let yesterday_key = (today - Duration::days(1)).format("%Y-%m-%d").to_string();
+        let outside_key = (today - Duration::days(2)).format("%Y-%m-%d").to_string();
+        let daily = std::collections::HashMap::from([
+            (1, vec![
+                (today_key.clone(), 12),
+                (yesterday_key.clone(), 7),
+                (outside_key.clone(), 100),
+            ]),
+            (2, vec![
+                (today_key.clone(), 3),
+                (yesterday_key.clone(), 4),
+                (outside_key, 200),
+            ]),
+        ]);
+
+        assert_eq!(
+            daily_analytics_from_rows(&daily, 2),
+            json!({
+                "range_days": 2,
+                "data": [
+                    {"date": yesterday_key, "clicks": 11},
+                    {"date": today_key, "clicks": 15},
+                ]
+            })
+        );
+    }
 }
