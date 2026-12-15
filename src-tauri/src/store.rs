@@ -412,7 +412,7 @@ fn machine_list_and_daily(
         machine_load_started.elapsed().as_millis()
     ));
     let machine_ids = active.iter().map(|machine| machine["id"].as_i64().unwrap_or_default()).collect::<Vec<_>>();
-    let daily = daily_rows_for_machines(&conn, &machine_ids, days)?;
+    let daily = daily_rows_for_machines(&conn, &machine_ids, days.max(2))?;
     let daily_analytics = daily_analytics_from_rows(&daily, days);
     let stale_machines = active.iter().filter(|machine| !cached_online.contains_key(&machine["id"].as_i64().unwrap_or_default())).cloned().collect::<Vec<_>>();
     let mut online_status = cached_online.clone();

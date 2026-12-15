@@ -142,13 +142,28 @@ export default function App() {
  const [consumableActionBusy,setConsumableActionBusy]=useState<string|null>(null);
  const refreshInProgress=useRef(false);
  const dashboardCounterBaseline=useRef<Record<number,number>>({});
+ const dashboardRefreshRequest=useRef<{days:number;promise:Promise<DashboardRefreshData>}|null>(null);
+ const loadDashboardRefreshData=useCallback(async(days:number):Promise<DashboardRefreshData>=>{
+  let activeRequest=dashboardRefreshRequest.current;
+  while(activeRequest){
+   const data=await activeRequest.promise;
+   if(activeRequest.days>=days)return {...data,daily:dailyForRange(data.daily,days)};
+   activeRequest=dashboardRefreshRequest.current;
+  }
+  let request:Promise<DashboardRefreshData>;
+  request=invoke<DashboardRefreshData>("get_dashboard_refresh_data",{days}).finally(()=>{
+   if(dashboardRefreshRequest.current?.promise===request)dashboardRefreshRequest.current=null;
+  });
+  dashboardRefreshRequest.current={days,promise:request};
+  return request;
+ },[]);
  const refresh=useCallback(async()=>{
   if(refreshInProgress.current)return;
   refreshInProgress.current=true;
   setBusy(true); setError("");
   try{
    const tasks=await Promise.allSettled([
-    invoke<DashboardRefreshData>("get_dashboard_refresh_data",{days:Math.max(range,dashboardDays)}),
+    loadDashboardRefreshData(Math.max(range,dashboardDays)),
     invoke<{days:string[];slots:number[][]}>("get_analytics_heatmap",{days:range}),invoke<Record<string,number>>("get_analytics_live"),
     invoke<{hour:number|null;clicks:number}>("get_analytics_peak"),
     invoke<Consumable[]>("get_consumables_data"),invoke<ConsumableLog[]>("get_consumable_logs"),
@@ -180,7 +195,7 @@ export default function App() {
    refreshInProgress.current=false;
    setBusy(false);
   }
- },[range,dashboardDays]);
+ },[range,dashboardDays,loadDashboardRefreshData]);
  useEffect(()=>{if(!monitoringPaused)void refresh();},[refresh,monitoringPaused]);
  useEffect(()=>{let unlisten:(()=>void)|undefined;void listen("tray-refresh",()=>{void refresh();}).then(fn=>{unlisten=fn;});return()=>{unlisten?.();};},[refresh]);
  useEffect(()=>{if(section!=="Settings"||monitoringPaused||!documentVisible)return;let cancelled=false;let loading=false;const loadBackupData=async()=>{if(loading)return;loading=true;try{const [status,result]=await Promise.all([invoke<NonNullable<typeof backupStatus>>("get_database_backup_status"),invoke<{backups:{id:string;created_at:string;primary_bytes:number;consumables_bytes:number}[]}>("get_database_backups")]);if(!cancelled){setBackupStatus(status);setBackupSets(result.backups);setRestoreBackupId(current=>current||result.backups[0]?.id||"");}}catch(e){if(!cancelled)setError(String(e));}finally{loading=false;}};void loadBackupData();const timer=window.setInterval(()=>void loadBackupData(),30000);return()=>{cancelled=true;window.clearInterval(timer);};},[section,monitoringPaused,documentVisible]);
@@ -260,7 +275,7 @@ export default function App() {
    dashboardRefreshInProgress=true;
    lastDashboardRefresh=now;
    try{
-    const refreshData=await invoke<DashboardRefreshData>("get_dashboard_refresh_data",{days:dashboardDays});
+    const refreshData=await loadDashboardRefreshData(dashboardDays);
     const updatedPrinters=refreshData.printers;
     if(!active)return;
     const online=updatedPrinters.filter(printer=>printer.online).length;
@@ -272,7 +287,7 @@ export default function App() {
    finally{dashboardRefreshInProgress=false;}
   }).then(fn=>{if(active)unlisten=fn;else fn();});
   return()=>{active=false;unlisten?.();};
- },[monitoringPaused,dashboardDays]);
+ },[monitoringPaused,dashboardDays,loadDashboardRefreshData]);
  useEffect(()=>{document.documentElement.dataset.theme=theme;localStorage.setItem("pm.theme",theme);},[theme]);
  useEffect(()=>{localStorage.setItem("pm.paperAlerts",JSON.stringify(paperAlertSettings));},[paperAlertSettings]);
  useEffect(()=>{if(!snmpState)return;for(const item of snmpState.printers){for(const [key,tray] of Object.entries(item.info?.trays??{})){const id=item.machine_id+":"+key;const current=tray.status;const previous=previousTrayStates.current[id];const message=item.name+" · "+tray.name+" is empty";const printerSetting=paperAlertSettings.printers[String(item.machine_id)];const enabled=printerSetting?.enabled!==false&&printerSetting?.trays?.[key]!==false;if(current==="ok"){setPaperAlertMessages(alerts=>alerts.filter(alert=>alert!==message));}else if(paperAlertSettings.enabled&&enabled&&current==="empty"&&previous!=="empty"){setPaperAlertMessages(alerts=>[message,...alerts].slice(0,12));if("Notification" in window&&Notification.permission==="granted")new Notification("Printer paper alert",{body:message});}previousTrayStates.current[id]=current;}}},[snmpState,paperAlertSettings]);
@@ -449,9 +464,9 @@ export default function App() {
   finally{setPauseBusy(false);}
  }
  const refreshPrinterList=useCallback(async()=>{
-  try{const updated=await invoke<Printer[]>("get_machine_list");setPrinters(updated);return updated;}
+  try{const updated=(await loadDashboardRefreshData(dashboardDays)).printers;setPrinters(updated);return updated;}
   catch(e){setError(String(e));throw e;}
- },[]);
+ },[dashboardDays,loadDashboardRefreshData]);
  useEffect(()=>{
   localStorage.setItem("pm.machineRefreshMode",machineRefreshMode);
   if(section!=="Printers"||monitoringPaused||!documentVisible||machineRefreshMode==="off")return;
