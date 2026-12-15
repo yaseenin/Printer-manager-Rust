@@ -158,9 +158,18 @@ pub struct ApiServerHandle {
 }
 
 pub async fn start(paths: DatabasePaths, app_started_at: NaiveDateTime) -> Result<ApiServerHandle, String> {
-    let listener = TcpListener::bind(API_ADDRESS)
-        .await
-        .map_err(|error| format!("Could not start local API on {API_ADDRESS}: {error}"))?;
+    let listener = match TcpListener::bind(API_ADDRESS).await {
+        Ok(listener) => listener,
+        Err(error) => {
+            tracing::warn!(
+                "Local compatibility API could not bind to {API_ADDRESS}; continuing without the API server: {error}"
+            );
+            return Ok(ApiServerHandle {
+                shutdown: Mutex::new(None),
+                task: Mutex::new(None),
+            });
+        }
+    };
 
     let address = listener.local_addr()
         .map_err(|error| format!("Could not read local API address: {error}"))?;
@@ -206,7 +215,7 @@ pub async fn stop(server: &ApiServerHandle) -> Result<(), String> {
     if let Some(task) = server.task.lock().await.take() {
         task.await.map_err(|error| format!("API server task failed: {error}"))?
             .map_err(|error| format!("API server shutdown failed: {error}"))?;
+        tracing::info!("Local compatibility API stopped");
     }
-    tracing::info!("Local compatibility API stopped");
     Ok(())
 }
