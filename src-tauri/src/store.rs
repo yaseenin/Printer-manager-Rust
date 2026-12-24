@@ -70,8 +70,8 @@ fn open_existing_database(path: &Path) -> Result<Connection, String> {
         .map_err(|error| format!("Could not open {}: {error}", path.display()))?;
     conn.busy_timeout(std::time::Duration::from_secs(5))
         .map_err(|error| format!("Could not configure database busy timeout: {error}"))?;
-    conn.execute_batch("PRAGMA synchronous=FULL;")
-        .map_err(|error| format!("Could not enable full SQLite write durability: {error}"))?;
+    conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;")
+        .map_err(|error| format!("Could not enable WAL mode and full SQLite write durability: {error}"))?;
     Ok(conn)
 }
 
