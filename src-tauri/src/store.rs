@@ -970,6 +970,32 @@ pub fn save_printer_icon(paths: &DatabasePaths, machine_id: i64, data_url: &str)
 
 
 /// Insert a live SNMP counter using the same legacy table and local timestamp format as Python.
+/// Save the latest known counter for each active printer at the daily boundary,
+/// matching the legacy Python MidnightSnapshotWorker without changing the schema.
+pub fn midnight_snapshot(paths: &DatabasePaths) -> Result<usize, String> {
+    let conn = open_existing_database(&paths.primary)?;
+    let timestamp = Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
+    let active_machines = machines(&conn)?
+        .into_iter()
+        .filter(|machine| machine["active"].as_i64().unwrap_or(1) != 0)
+        .collect::<Vec<_>>();
+    let mut saved = 0;
+
+    for machine in active_machines {
+        let machine_id = machine["id"].as_i64().unwrap_or_default();
+        let latest = latest_counter(&conn, machine_id)?;
+        if let Some(total) = latest["total_impressions"].as_i64() {
+            conn.execute(
+                "INSERT INTO machine_counters (machine_id,total_impressions,timestamp) VALUES (?1,?2,?3)",
+                rusqlite::params![machine_id, total, timestamp],
+            ).map_err(|error| format!("Could not save midnight counter for printer {machine_id}: {error}"))?;
+            saved += 1;
+        }
+    }
+
+    Ok(saved)
+}
+
 pub fn insert_counter(paths: &DatabasePaths, machine_id: i64, total: u64) -> Result<(), String> {
     let total = i64::try_from(total)
         .map_err(|_| format!("Counter value {total} exceeds SQLite INTEGER range"))?;
