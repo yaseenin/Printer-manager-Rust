@@ -565,6 +565,37 @@ pub fn run() {
             tauri::async_runtime::block_on(analytics_recorder::start(database_paths.clone(), analytics_state.inner(), shared_readings.inner().clone()))
                 .map_err(std::io::Error::other)?;
 
+            // Match Python's MidnightSnapshotWorker: check once per second and
+            // save the latest known counters when midnight is five seconds away.
+            let midnight_paths = database_paths.clone();
+            tauri::async_runtime::spawn(async move {
+                let mut last_snapshot_date = None;
+                loop {
+                    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                    let now = chrono::Local::now();
+                    let next_midnight = (now + chrono::Duration::days(1))
+                        .date_naive()
+                        .and_hms_opt(0, 0, 2)
+                        .unwrap();
+                    let wait_ms = (next_midnight - now.naive_local()).num_milliseconds();
+
+                    if (0..=5_000).contains(&wait_ms)
+                        && last_snapshot_date != Some(now.date_naive())
+                    {
+                        let paths = midnight_paths.clone();
+                        match tokio::task::spawn_blocking(move || store::midnight_snapshot(&paths)).await {
+                            Ok(Ok(saved)) => tracing::info!(
+                                "Midnight snapshot: saved {} printer counters",
+                                saved
+                            ),
+                            Ok(Err(error)) => tracing::error!("Midnight snapshot failed: {error}"),
+                            Err(error) => tracing::error!("Midnight snapshot worker failed: {error}"),
+                        }
+                        last_snapshot_date = Some(now.date_naive());
+                    }
+                }
+            });
+
             let api_server = tauri::async_runtime::block_on(api::start(database_paths, analytics_started_at))
                 .map_err(std::io::Error::other)?;
             app.manage(api_server);
