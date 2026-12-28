@@ -27,6 +27,7 @@ impl DatabasePaths {
             if let Some(source) = find_legacy_database(&current_dir, &executable_dir, &app_data_dir, &["printshop.db", "printshop_v14.db"]) {
                 tracing::info!("Migrating existing primary database from {}", source.display());
                 backup_database(&source, &primary)?;
+                copy_printer_icons(&source, &app_data_dir)?;
             } else {
                 tracing::info!("No existing primary database found; initializing a new Print Shop database");
                 initialize_database_file(&primary, PRIMARY_SCHEMA)?;
@@ -143,6 +144,29 @@ fn find_legacy_database(
     None
 }
 
+fn copy_printer_icons(source_database: &Path, app_data_dir: &Path) -> Result<(), String> {
+    let source = source_database.parent()
+        .ok_or_else(|| "Could not resolve the source printer icon directory".to_string())?
+        .join("printer-icons");
+    let destination = app_data_dir.join("printer-icons");
+    if !source.is_dir() || destination.exists() {
+        return Ok(());
+    }
+    std::fs::create_dir_all(&destination)
+        .map_err(|error| format!("Could not create printer icon directory: {error}"))?;
+    for entry in std::fs::read_dir(&source)
+        .map_err(|error| format!("Could not read existing printer icons: {error}"))?
+    {
+        let entry = entry.map_err(|error| format!("Could not read printer icon entry: {error}"))?;
+        if entry.file_type().map_err(|error| error.to_string())?.is_file() {
+            let target = destination.join(entry.file_name());
+            std::fs::copy(entry.path(), &target)
+                .map_err(|error| format!("Could not migrate printer icon {}: {error}", target.display()))?;
+        }
+    }
+    Ok(())
+}
+
 fn backup_database(source: &Path, destination: &Path) -> Result<(), String> {
     if destination.is_file() {
         return Ok(());
@@ -161,7 +185,7 @@ fn backup_database(source: &Path, destination: &Path) -> Result<(), String> {
             ).map_err(|error| format!("Could not open source database {}: {error}", source.display()))?;
             let mut destination_connection = Connection::open(&temporary)
                 .map_err(|error| format!("Could not create migration database {}: {error}", temporary.display()))?;
-            let backup = Backup::new(&source_connection, &mut destination_connection)
+            let mut backup = Backup::new(&source_connection, &mut destination_connection)
                 .map_err(|error| format!("Could not prepare database migration: {error}"))?;
             backup.run_to_completion(128, StdDuration::from_millis(50), None)
                 .map_err(|error| format!("Could not copy database contents: {error}"))?;
