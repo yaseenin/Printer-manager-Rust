@@ -1,7 +1,7 @@
 use chrono::{Datelike, Duration, Local, NaiveDate, NaiveDateTime, Timelike};
-use rusqlite::{Connection, OpenFlags, OptionalExtension};
+use rusqlite::{backup::Backup, Connection, OpenFlags, OptionalExtension};
 use serde_json::{json, Value};
-use std::path::{Path, PathBuf};
+use std::{path::{Path, PathBuf}, time::Duration as StdDuration};
 
 #[derive(Clone, Debug)]
 pub struct DatabasePaths {
@@ -10,46 +10,220 @@ pub struct DatabasePaths {
 }
 
 impl DatabasePaths {
-    pub fn resolve(app_data_dir: PathBuf) -> Self {
+    pub fn resolve(app_data_dir: PathBuf) -> Result<Self, String> {
         let current_dir = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
         let executable_dir = std::env::current_exe()
             .ok()
             .and_then(|path| path.parent().map(Path::to_path_buf))
             .unwrap_or_else(|| current_dir.clone());
 
-        let primary_candidates = [
-            current_dir.join("../data/printshop.db"),
-            current_dir.join("../data/printshop_v14.db"),
-            current_dir.join("src-tauri/data/printshop.db"),
-            current_dir.join("src-tauri/data/printshop_v14.db"),
-            current_dir.join("data/printshop.db"),
-            current_dir.join("data/printshop_v14.db"),
-            current_dir.join("printshop.db"),
-            executable_dir.join("data/printshop.db"),
-            executable_dir.join("data/printshop_v14.db"),
-            executable_dir.join("printshop.db"),
-            executable_dir.join("printshop_v14.db"),
-            app_data_dir.join("printshop.db"),
-            current_dir.join("printshop_v14.db"),
-        ];
-        let consumables_candidates = [
-            current_dir.join("../data/consumables.db"),
-            current_dir.join("src-tauri/data/consumables.db"),
-            current_dir.join("data/consumables.db"),
-            current_dir.join("consumables.db"),
-            executable_dir.join("data/consumables.db"),
-            executable_dir.join("consumables.db"),
-            app_data_dir.join("consumables.db"),
-        ];
+        std::fs::create_dir_all(&app_data_dir)
+            .map_err(|error| format!("Could not create application database directory: {error}"))?;
 
-        let primary = primary_candidates.iter().find(|path| path.is_file())
-            .cloned().unwrap_or_else(|| current_dir.join("src-tauri/data/printshop.db"));
-        let consumables = consumables_candidates.iter().find(|path| path.is_file())
-            .cloned().unwrap_or_else(|| current_dir.join("src-tauri/data/consumables.db"));
+        let primary = app_data_dir.join("printshop.db");
+        let consumables = app_data_dir.join("consumables.db");
 
-        Self { primary, consumables }
+        if !primary.is_file() {
+            if let Some(source) = find_legacy_database(&current_dir, &executable_dir, &app_data_dir, &["printshop.db", "printshop_v14.db"]) {
+                tracing::info!("Migrating existing primary database from {}", source.display());
+                backup_database(&source, &primary)?;
+            } else {
+                tracing::info!("No existing primary database found; initializing a new Print Shop database");
+                initialize_database_file(&primary, PRIMARY_SCHEMA)?;
+            }
+        }
+
+        if !consumables.is_file() {
+            if let Some(source) = find_legacy_database(&current_dir, &executable_dir, &app_data_dir, &["consumables.db"]) {
+                tracing::info!("Migrating existing consumables database from {}", source.display());
+                backup_database(&source, &consumables)?;
+            } else {
+                tracing::info!("No existing consumables database found; initializing a new consumables database");
+                initialize_database_file(&consumables, CONSUMABLES_SCHEMA)?;
+            }
+        }
+
+        Ok(Self { primary, consumables })
     }
 
+    pub fn primary_exists(&self) -> bool { self.primary.is_file() }
+    pub fn consumables_exists(&self) -> bool { self.consumables.is_file() }
+}
+
+const PRIMARY_SCHEMA: &str = "
+CREATE TABLE machines (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    ip TEXT NOT NULL,
+    brand TEXT,
+    model TEXT,
+    is_color INTEGER DEFAULT 1,
+    active INTEGER DEFAULT 1
+);
+CREATE TABLE machine_counters (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    machine_id INTEGER NOT NULL,
+    timestamp DATETIME DEFAULT (datetime('now','localtime')),
+    total_impressions INTEGER
+);
+CREATE TABLE maintenance_logs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    machine_id INTEGER,
+    timestamp DATETIME DEFAULT (datetime('now','localtime')),
+    type TEXT,
+    note TEXT,
+    counter INTEGER
+);
+CREATE INDEX idx_m_active ON machines(active);
+CREATE INDEX idx_c_mid ON machine_counters(machine_id);
+CREATE INDEX idx_mlog_mid_time ON maintenance_logs(machine_id, timestamp);
+CREATE INDEX idx_c_timestamp ON machine_counters(timestamp);
+CREATE TABLE analytics_30min (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    machine_id INTEGER NOT NULL,
+    ts TEXT NOT NULL,
+    clicks INTEGER NOT NULL,
+    UNIQUE(machine_id, ts)
+);
+CREATE TABLE analytics_baseline (
+    machine_id INTEGER PRIMARY KEY,
+    last_total INTEGER NOT NULL,
+    last_ts TEXT NOT NULL
+);
+";
+
+const CONSUMABLES_SCHEMA: &str = "
+CREATE TABLE consumables (
+    machine_id INTEGER,
+    code TEXT,
+    name TEXT,
+    category TEXT,
+    last_counter INTEGER DEFAULT 0,
+    note TEXT,
+    PRIMARY KEY (machine_id, code)
+);
+CREATE TABLE consumable_logs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    machine_id INTEGER,
+    code TEXT,
+    name TEXT,
+    old_counter INTEGER,
+    new_counter INTEGER,
+    yield_used INTEGER,
+    note TEXT,
+    ts TEXT
+);
+";
+
+fn find_legacy_database(
+    current_dir: &Path,
+    executable_dir: &Path,
+    app_data_dir: &Path,
+    filenames: &[&str],
+) -> Option<PathBuf> {
+    let mut bases = Vec::new();
+    for start in [current_dir, executable_dir] {
+        for ancestor in start.ancestors() {
+            if !bases.iter().any(|existing| existing == ancestor) {
+                bases.push(ancestor.to_path_buf());
+            }
+        }
+    }
+
+    for filename in filenames {
+        for base in &bases {
+            for directory in [base.join("src-tauri").join("data"), base.join("data"), base.clone()] {
+                let candidate = directory.join(filename);
+                if candidate != app_data_dir.join(filename) && candidate.is_file() {
+                    return Some(candidate);
+                }
+            }
+        }
+    }
+    None
+}
+
+fn backup_database(source: &Path, destination: &Path) -> Result<(), String> {
+    if destination.is_file() {
+        return Ok(());
+    }
+    let temporary = destination.with_extension("db.migrating");
+    if temporary.exists() {
+        std::fs::remove_file(&temporary)
+            .map_err(|error| format!("Could not clear incomplete database migration file: {error}"))?;
+    }
+
+    let result = (|| -> Result<(), String> {
+        {
+            let source_connection = Connection::open_with_flags(
+                source,
+                OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+            ).map_err(|error| format!("Could not open source database {}: {error}", source.display()))?;
+            let mut destination_connection = Connection::open(&temporary)
+                .map_err(|error| format!("Could not create migration database {}: {error}", temporary.display()))?;
+            let backup = Backup::new(&source_connection, &mut destination_connection)
+                .map_err(|error| format!("Could not prepare database migration: {error}"))?;
+            backup.run_to_completion(128, StdDuration::from_millis(50), None)
+                .map_err(|error| format!("Could not copy database contents: {error}"))?;
+            let integrity: String = destination_connection.pragma_query_value(None, "integrity_check", |row| row.get(0))
+                .map_err(|error| format!("Could not verify migrated database: {error}"))?;
+            if integrity != "ok" {
+                return Err(format!("Migrated database failed SQLite integrity check: {integrity}"));
+            }
+        }
+        if destination.exists() {
+            std::fs::remove_file(&temporary)
+                .map_err(|error| format!("Could not remove duplicate migration file: {error}"))?;
+        } else {
+            std::fs::rename(&temporary, destination)
+                .map_err(|error| format!("Could not finalize database migration: {error}"))?;
+        }
+        Ok(())
+    })();
+
+    if result.is_err() {
+        let _ = std::fs::remove_file(&temporary);
+    }
+    result
+}
+
+fn initialize_database_file(path: &Path, schema: &str) -> Result<(), String> {
+    if path.is_file() {
+        return Ok(());
+    }
+    let temporary = path.with_extension("db.initializing");
+    if temporary.exists() {
+        std::fs::remove_file(&temporary)
+            .map_err(|error| format!("Could not clear incomplete database initialization file: {error}"))?;
+    }
+    let result = (|| -> Result<(), String> {
+        {
+            let connection = Connection::open(&temporary)
+                .map_err(|error| format!("Could not create database {}: {error}", temporary.display()))?;
+            connection.execute_batch(schema)
+                .map_err(|error| format!("Could not initialize database schema: {error}"))?;
+            connection.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;")
+                .map_err(|error| format!("Could not configure database durability: {error}"))?;
+            let integrity: String = connection.pragma_query_value(None, "integrity_check", |row| row.get(0))
+                .map_err(|error| format!("Could not verify initialized database: {error}"))?;
+            if integrity != "ok" {
+                return Err(format!("Initialized database failed SQLite integrity check: {integrity}"));
+            }
+        }
+        if path.exists() {
+            std::fs::remove_file(&temporary)
+                .map_err(|error| format!("Could not remove duplicate initialization file: {error}"))?;
+        } else {
+            std::fs::rename(&temporary, path)
+                .map_err(|error| format!("Could not finalize initialized database: {error}"))?;
+        }
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(&temporary);
+    }
+    result
+}
     pub fn primary_exists(&self) -> bool { self.primary.is_file() }
     pub fn consumables_exists(&self) -> bool { self.consumables.is_file() }
 }
