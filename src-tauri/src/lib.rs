@@ -506,6 +506,58 @@ fn get_database_backup_status(app: tauri::AppHandle) -> Result<serde_json::Value
     Ok(database_backup::status(&root))
 }
 
+const PERSISTED_SETTING_KEYS: &[&str] = &[
+    "pm.machineRefreshMode",
+    "pm.paperAlerts",
+    "pm.snmpRefreshSeconds",
+    "pm.tonerRefreshSeconds",
+    "pm.trayRefreshSeconds",
+    "pm.errorRefreshSeconds",
+    "pm.theme",
+];
+
+#[tauri::command]
+fn load_app_settings(app: tauri::AppHandle) -> Result<serde_json::Value, String> {
+    let path = app.path().app_config_dir()
+        .map_err(|error| format!("Could not locate application settings folder: {error}"))?
+        .join("settings.json");
+    if !path.exists() {
+        return Ok(serde_json::json!({}));
+    }
+    let contents = std::fs::read(&path)
+        .map_err(|error| format!("Could not read application settings: {error}"))?;
+    let settings: serde_json::Value = serde_json::from_slice(&contents)
+        .map_err(|error| format!("Could not parse application settings: {error}"))?;
+    let mut filtered = serde_json::Map::new();
+    for key in PERSISTED_SETTING_KEYS {
+        if let Some(value) = settings.get(*key).and_then(serde_json::Value::as_str) {
+            filtered.insert((*key).to_string(), serde_json::Value::String(value.to_string()));
+        }
+    }
+    Ok(serde_json::Value::Object(filtered))
+}
+
+#[tauri::command]
+fn save_app_settings(app: tauri::AppHandle, settings: serde_json::Value) -> Result<(), String> {
+    let source = settings.as_object()
+        .ok_or_else(|| "Application settings must be an object".to_string())?;
+    let mut filtered = serde_json::Map::new();
+    for key in PERSISTED_SETTING_KEYS {
+        if let Some(value) = source.get(*key).and_then(serde_json::Value::as_str) {
+            filtered.insert((*key).to_string(), serde_json::Value::String(value.to_string()));
+        }
+    }
+    let directory = app.path().app_config_dir()
+        .map_err(|error| format!("Could not locate application settings folder: {error}"))?;
+    std::fs::create_dir_all(&directory)
+        .map_err(|error| format!("Could not create application settings folder: {error}"))?;
+    let contents = serde_json::to_vec_pretty(&serde_json::Value::Object(filtered))
+        .map_err(|error| format!("Could not encode application settings: {error}"))?;
+    std::fs::write(directory.join("settings.json"), contents)
+        .map_err(|error| format!("Could not save application settings: {error}"))?;
+    Ok(())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -702,6 +754,44 @@ pub fn run() {
             let tray = tray_builder.build(app)?;
             app.manage(tray);
 
+            #[cfg(all(target_os = "windows", not(debug_assertions)))]
+            {
+                let startup_result = (|| -> Result<(), String> {
+                    let executable = std::env::current_exe()
+                        .map_err(|error| format!("Could not locate application executable: {error}"))?;
+                    let command = format!("\"{}\" --startup", executable.display());
+                    let output = std::process::Command::new("reg.exe")
+                        .args([
+                            "add",
+                            "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run",
+                            "/v",
+                            "PrinterManager",
+                            "/t",
+                            "REG_SZ",
+                            "/d",
+                        ])
+                        .arg(command)
+                        .arg("/f")
+                        .output()
+                        .map_err(|error| format!("Could not register Windows auto-start: {error}"))?;
+                    if !output.status.success() {
+                        return Err(String::from_utf8_lossy(&output.stderr).trim().to_string());
+                    }
+                    Ok(())
+                })();
+                match startup_result {
+                    Ok(()) => tracing::info!("Windows auto-start is registered"),
+                    Err(error) => tracing::warn!("Could not register Windows auto-start: {error}"),
+                }
+            }
+
+            if std::env::args().any(|argument| argument == "--startup") {
+                if let Some(window) = app.get_webview_window("main") {
+                    let _ = window.hide();
+                    tracing::info!("Application launched with Windows and started in the system tray");
+                }
+            }
+
             tracing::info!("Printer Manager started; logs: {}", log_dir.display());
             Ok(())
         })
@@ -740,6 +830,8 @@ pub fn run() {
             run_database_write_test,
             create_database_backup,
             get_database_backup_status,
+            load_app_settings,
+            save_app_settings,
             get_database_backups,
             schedule_database_restore,
             inspect_sqlite_database,
