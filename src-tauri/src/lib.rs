@@ -588,7 +588,8 @@ pub fn run() {
             app.manage(LoggingGuard(guard));
 
             let app_data_dir = app.path().app_data_dir()?;
-            let database_paths = store::DatabasePaths::resolve(app_data_dir.clone());
+            let database_paths = store::DatabasePaths::resolve(app_data_dir.clone())
+                .map_err(std::io::Error::other)?;
             if let Err(error) = database_backup::apply_pending_restore(&database_paths, &app_data_dir.join("backups")) {
                 tracing::error!("Scheduled database restore failed; the application will continue with the available database files: {error}");
                 let _ = std::fs::remove_file(app_data_dir.join("backups").join("restore_pending.json"));
