@@ -189,6 +189,7 @@ fn backup_database(source: &Path, destination: &Path) -> Result<(), String> {
                 .map_err(|error| format!("Could not prepare database migration: {error}"))?;
             backup.run_to_completion(128, StdDuration::from_millis(50), None)
                 .map_err(|error| format!("Could not copy database contents: {error}"))?;
+            drop(backup);
             let integrity: String = destination_connection.pragma_query_value(None, "integrity_check", |row| row.get(0))
                 .map_err(|error| format!("Could not verify migrated database: {error}"))?;
             if integrity != "ok" {
