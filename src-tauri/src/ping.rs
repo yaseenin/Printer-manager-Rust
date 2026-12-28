@@ -30,9 +30,17 @@ pub fn check_printer(ip: &str) -> Result<PingResult, String> {
 
     let ping_address = address.to_string();
     let ping_output = if cfg!(windows) {
-        Command::new("ping")
-            .args(["-n", "1", "-w", "500", &ping_address])
-            .output()
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x08000000;
+            Command::new("ping")
+                .args(["-n", "1", "-w", "500", &ping_address])
+                .creation_flags(CREATE_NO_WINDOW)
+                .output()
+        }
+        #[cfg(not(windows))]
+        unreachable!()
     } else {
         Command::new("ping")
             .args(["-c", "1", "-W", "1", &ping_address])
