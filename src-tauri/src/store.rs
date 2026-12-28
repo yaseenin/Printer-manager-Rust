@@ -248,9 +248,6 @@ fn initialize_database_file(path: &Path, schema: &str) -> Result<(), String> {
     }
     result
 }
-    pub fn primary_exists(&self) -> bool { self.primary.is_file() }
-    pub fn consumables_exists(&self) -> bool { self.consumables.is_file() }
-}
 
 fn open_read_only(path: &Path) -> Result<Connection, String> {
     if !path.is_file() {
