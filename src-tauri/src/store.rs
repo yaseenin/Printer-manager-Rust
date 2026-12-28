@@ -185,7 +185,7 @@ fn backup_database(source: &Path, destination: &Path) -> Result<(), String> {
             ).map_err(|error| format!("Could not open source database {}: {error}", source.display()))?;
             let mut destination_connection = Connection::open(&temporary)
                 .map_err(|error| format!("Could not create migration database {}: {error}", temporary.display()))?;
-            let mut backup = Backup::new(&source_connection, &mut destination_connection)
+            let backup = Backup::new(&source_connection, &mut destination_connection)
                 .map_err(|error| format!("Could not prepare database migration: {error}"))?;
             backup.run_to_completion(128, StdDuration::from_millis(50), None)
                 .map_err(|error| format!("Could not copy database contents: {error}"))?;
