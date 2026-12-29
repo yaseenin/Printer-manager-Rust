@@ -13,6 +13,7 @@ src-tauri/gen/
 *.db-shm
 *.sqlite-wal
 *.sqlite-shm
+*.exe
 *.log
 logs/
 crash-dumps/
