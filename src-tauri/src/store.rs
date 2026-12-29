@@ -433,6 +433,54 @@ fn benchmark_daily_baseline_queries(
     });
 }
 
+static BASELINE_CACHE: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, std::collections::HashMap<i64, i64>>>> = std::sync::OnceLock::new();
+
+fn cached_baselines(
+    conn: &Connection,
+    start_timestamp: &str,
+    days: i64,
+) -> Result<std::collections::HashMap<i64, i64>, String> {
+    let cache = BASELINE_CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+    if let Ok(guard) = cache.lock() {
+        if let Some(hit) = guard.get(start_timestamp) {
+            return Ok(hit.clone());
+        }
+    }
+
+    let mut baselines = std::collections::HashMap::<i64, i64>::new();
+    let baseline_query_started = std::time::Instant::now();
+    let baseline_prepare_started = std::time::Instant::now();
+    let mut stmt = conn.prepare(
+        "SELECT machine_id, MAX(total_impressions) FROM machine_counters
+         WHERE timestamp < ?1 GROUP BY machine_id"
+    ).map_err(|error| error.to_string())?;
+    let baseline_prepare_ms = baseline_prepare_started.elapsed().as_millis();
+    let baseline_iterate_started = std::time::Instant::now();
+    let rows = stmt.query_map([start_timestamp], |row| {
+        Ok((row.get::<_, i64>(0)?, row.get::<_, Option<i64>>(1)?.unwrap_or(0)))
+    }).map_err(|error| error.to_string())?;
+    for row in rows {
+        let (machine_id, baseline) = row.map_err(|error| error.to_string())?;
+        baselines.insert(machine_id, baseline);
+    }
+    crate::performance_logging::record(format!(
+        "dashboard_stage name=daily_rows_baseline_scan days={} duration_ms={} prepare_ms={} iterate_ms={} machines={}",
+        days,
+        baseline_query_started.elapsed().as_millis(),
+        baseline_prepare_ms,
+        baseline_iterate_started.elapsed().as_millis(),
+        baselines.len()
+    ));
+
+    if let Ok(mut guard) = cache.lock() {
+        if guard.len() > 8 {
+            guard.clear();
+        }
+        guard.insert(start_timestamp.to_string(), baselines.clone());
+    }
+    Ok(baselines)
+}
+
 // Batch the same daily-counter calculation for all active printers. This keeps
 // the legacy result semantics while avoiding two full counter-history queries
 // per printer. Read-only: no database objects or records are changed.
@@ -467,32 +515,7 @@ fn daily_rows_for_machines(
         "dashboard_stage name=daily_rows_range_scan days={} duration_ms={}",
         days, range_query_started.elapsed().as_millis()
     ));
-    let mut baselines = std::collections::HashMap::<i64, i64>::new();
-    let baseline_query_started = std::time::Instant::now();
-    {
-        let baseline_prepare_started = std::time::Instant::now();
-        let mut stmt = conn.prepare(
-            "SELECT machine_id, MAX(total_impressions) FROM machine_counters
-             WHERE timestamp < ?1 GROUP BY machine_id"
-        ).map_err(|error| error.to_string())?;
-        let baseline_prepare_ms = baseline_prepare_started.elapsed().as_millis();
-        let baseline_iterate_started = std::time::Instant::now();
-        let rows = stmt.query_map([start_timestamp], |row| {
-            Ok((row.get::<_, i64>(0)?, row.get::<_, Option<i64>>(1)?.unwrap_or(0)))
-        }).map_err(|error| error.to_string())?;
-        for row in rows {
-            let (machine_id, baseline) = row.map_err(|error| error.to_string())?;
-            baselines.insert(machine_id, baseline);
-        }
-        crate::performance_logging::record(format!(
-            "dashboard_stage name=daily_rows_baseline_scan days={} duration_ms={} prepare_ms={} iterate_ms={} machines={}",
-            days,
-            baseline_query_started.elapsed().as_millis(),
-            baseline_prepare_ms,
-            baseline_iterate_started.elapsed().as_millis(),
-            baselines.len()
-        ));
-    }
+    let baselines = cached_baselines(conn, &start_timestamp, days)?;
     let mut result = std::collections::HashMap::with_capacity(machine_ids.len());
     for machine_id in machine_ids {
         let machine_maxima = maxima.remove(machine_id).unwrap_or_default();
