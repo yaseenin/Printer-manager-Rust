@@ -174,7 +174,10 @@ fn set_baseline(conn: &Connection, machine_id: i64, total: i64, slot: NaiveDateT
     let sql = "INSERT OR REPLACE INTO analytics_baseline (machine_id,last_total,last_ts) VALUES (?1,?2,?3)";
     for attempt in 0..LOCK_RETRIES {
         match conn.execute(sql, params![machine_id, total, timestamp]) {
-            Ok(_) => return Ok(()),
+            Ok(_) => {
+                crate::store::invalidate_latest_counters_cache();
+                return Ok(());
+            }
             Err(error) if error.to_string().to_lowercase().contains("locked") && attempt + 1 < LOCK_RETRIES => {
                 std::thread::sleep(Duration::from_millis(250));
             }
@@ -193,7 +196,10 @@ fn add_slot(conn: &Connection, machine_id: i64, slot: NaiveDateTime, clicks: i64
             params![machine_id, timestamp, clicks],
         );
         match result {
-            Ok(_) => return Ok(()),
+            Ok(_) => {
+                crate::store::invalidate_latest_counters_cache();
+                return Ok(());
+            }
             Err(error) if error.sqlite_error_code() == Some(rusqlite::ErrorCode::ConstraintViolation) => {
                 conn.execute(
                     "UPDATE analytics_30min SET clicks=clicks+?1 WHERE machine_id=?2 AND ts=?3",
@@ -217,7 +223,10 @@ fn insert_counter(conn: &Connection, machine_id: i64, total: i64, now: NaiveDate
             "INSERT INTO machine_counters (machine_id,total_impressions,timestamp) VALUES (?1,?2,?3)",
             params![machine_id, total, timestamp],
         ) {
-            Ok(_) => return Ok(()),
+            Ok(_) => {
+                crate::store::invalidate_latest_counters_cache();
+                return Ok(());
+            }
             Err(error) if error.to_string().to_lowercase().contains("locked") && attempt + 1 < LOCK_RETRIES => {
                 std::thread::sleep(Duration::from_millis(250));
             }
@@ -255,7 +264,10 @@ fn record_machine(conn: &Connection, machine: &store::ActivePrinter, slot: Naive
             // Preserve the original independent check when no fresh shared result exists.
             match ping::check_printer(&machine.ip) {
                 Ok(result) if result.online => {}
-                Ok(_) => return Ok(()),
+                Ok(_) => {
+                crate::store::invalidate_latest_counters_cache();
+                return Ok(());
+            }
                 Err(error) => {
                     tracing::debug!("Analytics ping failed for {} ({}): {}", machine.name, machine.ip, error);
                     return Ok(());

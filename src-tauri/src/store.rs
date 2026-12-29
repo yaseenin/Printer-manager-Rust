@@ -549,7 +549,24 @@ fn ping_machines_concurrently(machines: &[Value]) -> std::collections::HashMap<i
     })
 }
 
+static LATEST_COUNTERS_CACHE: std::sync::OnceLock<std::sync::Mutex<Option<std::collections::HashMap<i64, Value>>>> = std::sync::OnceLock::new();
+
+pub fn invalidate_latest_counters_cache() {
+    if let Some(cache) = LATEST_COUNTERS_CACHE.get() {
+        if let Ok(mut guard) = cache.lock() {
+            *guard = None;
+        }
+    }
+}
+
 fn latest_counters(conn: &Connection) -> Result<std::collections::HashMap<i64, Value>, String> {
+    let cache = LATEST_COUNTERS_CACHE.get_or_init(|| std::sync::Mutex::new(None));
+    if let Ok(guard) = cache.lock() {
+        if let Some(hit) = guard.as_ref() {
+            return Ok(hit.clone());
+        }
+    }
+
     let mut result = std::collections::HashMap::new();
     let mut stmt = conn.prepare(
         "SELECT counters.machine_id, counters.timestamp, counters.total_impressions
@@ -563,6 +580,9 @@ fn latest_counters(conn: &Connection) -> Result<std::collections::HashMap<i64, V
     for row in rows {
         let (machine_id, timestamp, total) = row.map_err(|error| error.to_string())?;
         result.insert(machine_id, json!({"timestamp":timestamp,"total_impressions":total}));
+    }
+    if let Ok(mut guard) = cache.lock() {
+        *guard = Some(result.clone());
     }
     Ok(result)
 }
@@ -1212,6 +1232,9 @@ pub fn midnight_snapshot(paths: &DatabasePaths) -> Result<usize, String> {
         }
     }
 
+    if saved > 0 {
+        invalidate_latest_counters_cache();
+    }
     Ok(saved)
 }
 
@@ -1226,6 +1249,7 @@ pub fn insert_counter(paths: &DatabasePaths, machine_id: i64, total: u64) -> Res
         "INSERT INTO machine_counters (machine_id,total_impressions,timestamp) VALUES (?1,?2,?3)",
         rusqlite::params![machine_id, total, timestamp],
     ).map_err(|error| format!("Could not insert printer counter: {error}"))?;
+    invalidate_latest_counters_cache();
     Ok(())
 }
 
